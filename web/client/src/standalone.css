@@ -1,0 +1,41 @@
+/* Standalone replacement for the Muse space container styles
+ * (`@hatch/space-sdk/styles.css`).
+ *
+ * The space version got these from the SDK: full-height fixed root, the
+ * `.hatch-space-root` sizing/safe-area rules, and the safe-area CSS
+ * variables the tailwindcss-safe-area plugin consumes. Colors and the
+ * page background stay in theme.css — this file only carries layout.
+ * `--header-height` (the platform's hosting header) is 0 here, so it is
+ * dropped; the dark-mode host-theme overrides are gone for the same
+ * reason (theme.css pins `color-scheme: light`). */
+
+:root {
+  --twsa-safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --twsa-safe-area-inset-right: env(safe-area-inset-right, 0px);
+  --twsa-safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+  --twsa-safe-area-inset-left: env(safe-area-inset-left, 0px);
+}
+
+html,
+[data-generated-space-root] {
+  height: 100%;
+  min-height: 100%;
+}
+
+[data-generated-space-root] {
+  inset: 0;
+  overflow: auto;
+  position: fixed;
+  scrollbar-width: none;
+}
+
+[data-generated-space-root]::-webkit-scrollbar {
+  display: none;
+}
+
+.hatch-space-root[data-hatch-space-root] {
+  box-sizing: border-box;
+  min-height: calc(100% + env(safe-area-inset-bottom, 0px));
+  min-height: calc(100dvh + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
