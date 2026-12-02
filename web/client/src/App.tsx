@@ -7,6 +7,7 @@ import { PlaceLookupSheet, type MapPlace } from "./PlaceLookupSheet";
 import { FormSheet, LocationFields, useFormPlace } from "./LocationFields";
 import { useLayerFocus } from "./useLayerFocus";
 import { ZoomableMap } from "./ZoomableMap";
+import { LitRouteCard } from "./LitRouteCard";
 import { normalizeCity as normCity } from "./places";
 import { playNativeHaptic, type HapticStyle } from "./rpc";
 import {
@@ -363,31 +364,34 @@ function HeatScale() {
   );
 }
 
-/** 舞蹈记录条（原版 .dance-rec）：日期时间加粗，时长舞种在副行 */
+/** 舞蹈记录条（原版 .dance-rec）：日期时间加粗，时长舞种在副行，长地址默认折叠 */
 function DanceRecLine({ d, seedTag, onDelete }: { d: Dance; seedTag?: boolean; onDelete?: () => void }) {
   const dt = parseIso(d.date);
+  const [expanded, setExpanded] = useState(false);
+  const detail = [d.address, d.note].filter(Boolean).join(" · ");
   return (
-    <div className="dance-rec">
-      <span className="dr-dot" />
-      <div className="dr-main">
-        <b>
+    <div className="dance-rec" onClick={() => detail && setExpanded((v) => !v)}>
+      <div className="dr-head">
+        <span className="dr-dot" />
+        <div className="dr-title">
           {dt.getMonth() + 1} 月 {dt.getDate()} 日 周{DOW_NAMES[dt.getDay()]}
           {d.timeText ? ` · ${d.timeText}` : ""}
-        </b>
-        {d.studio ? ` · ${d.studio}` : ""}
-        {seedTag && d.isSeed ? <SeedTag /> : null}
-        <div className="dr-sub">
-          跳了 {durText(d.minutes)}
-          {d.style ? ` · ${d.style}` : ""}
-          {d.city ? ` · ${d.city}` : ""}
-          {d.address ? ` · ${d.address}` : ""}
-          {d.note ? ` · ${d.note}` : ""}
+          {d.studio ? ` · ${d.studio}` : ""}
+          {seedTag && d.isSeed ? <SeedTag /> : null}
+        </div>
+        <div className="row-actions">
+          <MapPin query={d.studio} city={d.city} address={d.address} />
+          {onDelete ? <DeleteAct label="删除这条跳舞记录" onDelete={onDelete} /> : null}
         </div>
       </div>
-      <div className="row-actions">
-        <MapPin query={d.studio} city={d.city} address={d.address} />
-        {onDelete ? <DeleteAct label="删除这条跳舞记录" onDelete={onDelete} /> : null}
+      <div className="dr-tags">
+        跳了 {durText(d.minutes)}
+        {d.style ? ` · ${d.style}` : ""}
+        {d.city ? ` · ${d.city}` : ""}
       </div>
+      {detail ? (
+        <div className={`dr-detail${expanded ? " expanded" : ""}`}>{detail}</div>
+      ) : null}
     </div>
   );
 }
@@ -622,9 +626,9 @@ export function App() {
             openSheet={openSheet}
             openCard={setViewerCard}
             showToast={showToast}
-            goMap={(prov) => {
+            goMap={(prov, city) => {
               setMapProv(prov);
-              setMapCity("全部");
+              setMapCity(city ?? "全部");
               goTab("map");
             }}
             goDance={() => goTab("dance")}
@@ -742,14 +746,6 @@ export function App() {
 }
 
 // ---------- 首页 ----------
-const HOME_PINS: { city: string; cx: number; cy: number; tx: number; ty: number; fill: string; r: number }[] = [
-  { city: "佛山", cx: 86, cy: 112, tx: 70, ty: 138, fill: "#FF8B35", r: 5 },
-  { city: "广州", cx: 128, cy: 96, tx: 112, ty: 80, fill: "#FF8B35", r: 5.5 },
-  { city: "深圳", cx: 196, cy: 120, tx: 180, ty: 146, fill: "#FF8B35", r: 5.5 },
-  { city: "汕头", cx: 300, cy: 58, tx: 284, ty: 42, fill: "#F7C95C", r: 5 },
-  { city: "长沙", cx: 238, cy: 66, tx: 222, ty: 50, fill: "#FF8B35", r: 4 },
-];
-
 function HomeView({
   data,
   haptics,
@@ -767,7 +763,7 @@ function HomeView({
   openSheet: (s: Sheet) => void;
   openCard: (c: Card) => void;
   showToast: (m: string) => void;
-  goMap: (prov: string) => void;
+  goMap: (prov: string, city?: string) => void;
   goDance: () => void;
   boxOpenSignal: number;
 }) {
@@ -803,7 +799,6 @@ function HomeView({
   const [keeping, setKeeping] = useState(false);
   const [boxOpen, setBoxOpen] = useState(false);
   const [boxBounce, setBoxBounce] = useState(0);
-  const [mapNote, setMapNote] = useState<{ city: string; n: number } | null>(null);
   const emoticons = pickedMood?.emoticons ?? MOOD_EMOTICONS;
   const [emoticonIndex, setEmoticonIndex] = useState(() => Math.floor(Math.random() * emoticons.length));
   const emoticon = emoticons[emoticonIndex];
@@ -854,9 +849,25 @@ function HomeView({
     return m;
   }, [data.shops]);
   const litCityTotal = cityCount.size;
-  const nextCity = useMemo(
-    () => GD_CITY_ORDER.find((c) => !cityCount.has(c)),
-    [cityCount],
+  // 响应里没有下发 createdAt，用自增 id 近似代替「越新越大」的排序依据
+  // （shopRows 已按 date desc, id desc 取回；wishRows 按 id desc 取回）。
+  const litShops = useMemo(
+    () => data.shops.map((s) => ({ id: s.id, city: cityOf(s), prov: s.prov, createdAt: s.id })),
+    [data.shops],
+  );
+  const litWishlist = useMemo(
+    () =>
+      data.wishlist.map((w) => ({
+        id: w.id,
+        city: cityOf({ city: w.city, prov: w.prov ?? "" }),
+        prov: w.prov ?? "",
+        createdAt: w.id,
+      })),
+    [data.wishlist],
+  );
+  const provOf = useCallback(
+    (city: string, fallbackProv?: string) => fallbackProv || CITY_PROV[normCity(city)] || "guangdong",
+    [],
   );
   const monthDances = useMemo(() => {
     const ym = todayIso().slice(0, 7);
@@ -1188,83 +1199,13 @@ function HomeView({
           <SecHead title="点亮" note="走到哪，吃到哪" />
           <CatSticker cat="orange" img={catOrange} label="摸摸抱橘子的小猫" />
         </div>
-        <div
-          className="map-card map-card-link"
-          title="点开看大地图"
-          onClick={() => {
-            const first = data.shops[0];
-            goMap(first ? first.prov : "guangdong");
-          }}
-        >
-          <svg viewBox="0 0 340 190" role="img" aria-label="点亮示意：深圳、广州、佛山、汕头已经点亮">
-            <path
-              d="M18 148 C40 108, 30 84, 62 62 C96 40, 128 52, 160 38 C196 22, 232 34, 262 22 C292 10, 318 22, 330 16 L330 4 L10 4 C6 54, 26 96, 18 148 Z"
-              fill="#F1E8CF"
-            />
-            <path d="M14 152 C70 138, 120 158, 178 146 C236 134, 288 150, 332 138 L332 190 L14 190 Z" fill="#DFE7D2" />
-            <path
-              d="M60 128 C110 96, 168 108, 214 82 C244 65, 276 62, 306 48"
-              fill="none"
-              stroke="#77966A"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeDasharray="1 7"
-              opacity="0.75"
-            />
-            <g fontFamily="Xiaochengxu Round, PingFang SC, sans-serif" fontSize="11.5" fill="#6F6558">
-              {HOME_PINS.map((p) => {
-                const n = cityCount.get(p.city) ?? 0;
-                const lit = n > 0;
-                return (
-                  <g
-                    key={p.city}
-                    className="map-pin"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMapNote({ city: p.city, n });
-                    }}
-                  >
-                    {lit ? (
-                      <circle cx={p.cx} cy={p.cy} r={p.r + 6} fill={p.fill} opacity="0.22" />
-                    ) : null}
-                    <circle
-                      cx={p.cx}
-                      cy={p.cy}
-                      r={p.r}
-                      fill={lit ? p.fill : "#FFF6E9"}
-                      stroke={lit ? "#2D2D2D" : "#B9AC93"}
-                      strokeWidth="1.4"
-                    />
-                    <text x={p.tx} y={p.ty} fill={lit ? "#6F6558" : "#B9AC93"}>
-                      {p.city}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
-          <div className="map-note" role="status">
-            {mapNote ? (
-              mapNote.n ? (
-                <>
-                  <b>{mapNote.city}</b> · 记了 {mapNote.n} 家店
-                </>
-              ) : (
-                <>
-                  <b>{mapNote.city}</b> · 还没点亮，留着慢慢去吃
-                </>
-              )
-            ) : (
-              "点一点亮着的城市，看看在那儿吃过啥～"
-            )}
-          </div>
-          <div className="map-legend">
-            <span>
-              已点亮 <b>{litCityTotal}</b> 座城
-            </span>
-            <span>{nextCity ? `下一站，也许是${nextCity}` : "广东都吃遍啦"}</span>
-          </div>
-        </div>
+        <LitRouteCard
+          shops={litShops}
+          wishlist={litWishlist}
+          litCityTotal={litCityTotal}
+          provOf={provOf}
+          goMap={goMap}
+        />
       </section>
 
       {/* 跳舞的日子 */}
@@ -1307,16 +1248,18 @@ function HomeView({
                 className="want-item"
                 onClick={() => showToast(`${w.name} · ${w.city}`)}
               >
-                <span className={`want-dot${idx % 3 === 1 ? " yellow" : idx % 3 === 2 ? " green" : ""}`} />
-                <div className="want-main">
-                  <div className="want-name">
-                    {w.name}
-                    {w.isSeed ? <SeedTag /> : null}
-                  </div>
-                  <div className="want-sub">
-                    {w.city}
-                    {w.address ? ` · ${w.address}` : ""}
-                    {w.note ? ` · ${w.note}` : ""}
+                <div className="want-top">
+                  <span className={`want-dot${idx % 3 === 1 ? " yellow" : idx % 3 === 2 ? " green" : ""}`} />
+                  <div className="want-main">
+                    <div className="want-name">
+                      {w.name}
+                      {w.isSeed ? <SeedTag /> : null}
+                    </div>
+                    <div className="want-sub">
+                      {w.city}
+                      {w.address ? ` · ${w.address}` : ""}
+                      {w.note ? ` · ${w.note}` : ""}
+                    </div>
                   </div>
                 </div>
                 <div className="row-actions">
@@ -1337,7 +1280,7 @@ function HomeView({
                       });
                     }}
                   >
-                    吃过了
+                    <span aria-hidden="true">✓</span> 吃过了
                   </button>
                   <MapPin query={w.name} city={w.city} address={w.address} />
                   <DeleteAct
