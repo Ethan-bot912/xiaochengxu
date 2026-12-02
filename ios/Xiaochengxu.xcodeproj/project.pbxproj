@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		08A16BCE49F641BB8BA63E0C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 56F3DC032530462090EE1686 /* Assets.xcassets */; };
 		B37C12204F5F4B9A8547A4A5 /* WebDist in Resources */ = {isa = PBXBuildFile; fileRef = 6A359A925E154C6D820295CF /* WebDist */; };
 		2FEAA22754554FF2A5954E09 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B7FBB9A37C2346A39574D2BE /* WebKit.framework */; };
 		12CFC1578C4544598F12EF3F /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F307042DCC543BE9550996F /* UIKit.framework */; };
@@ -15,6 +16,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		56F3DC032530462090EE1686 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6131046771E1464EBF94A9CB /* Xiaochengxu.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Xiaochengxu.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6A359A925E154C6D820295CF /* WebDist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/WebDist"; sourceTree = "<group>"; };
 		B7FBB9A37C2346A39574D2BE /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
@@ -51,6 +53,7 @@
 				F9135F984C9E4B9B9D44F7B1 /* XCXCore */,
 				6A359A925E154C6D820295CF /* WebDist */,
 				12078961DCC74303A6076D4D /* Info.plist */,
+				56F3DC032530462090EE1686 /* Assets.xcassets */,
 				034E2C6DDC7F46FA9EA160CE /* Frameworks */,
 				5DF54EA15D21446FACF9146C /* Products */,
 			);
@@ -132,6 +135,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				08A16BCE49F641BB8BA63E0C /* Assets.xcassets in Resources */,
 				B37C12204F5F4B9A8547A4A5 /* WebDist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -201,6 +205,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "晓橙序";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "需要访问相册以便为店铺记录添加照片。";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "需要保存照片到相册。";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -228,6 +233,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "晓橙序";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "需要访问相册以便为店铺记录添加照片。";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "需要保存照片到相册。";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

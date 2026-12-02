@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiRequest, type ApiResponse } from "./api";
+import { nextCatLine, type CatId } from "./cat-lines";
 import { PlaceLookupSheet, type MapPlace, type PlaceTarget } from "./PlaceLookupSheet";
+import { ZoomableMap } from "./ZoomableMap";
 import { normalizeCity as normCity } from "./places";
 import { playNativeHaptic, type HapticStyle } from "./rpc";
 import {
@@ -17,9 +19,9 @@ import {
   GD_CITY_ORDER,
   MOOD_FACES,
   MOOD_EMOTICONS,
+  MUNICIPALITY_NAMES,
   PROVINCES,
   PROV_CITY_POS,
-  ORIGINAL_PROVINCE_MAPS,
   PROV_MAP,
   type ProvInfo,
 } from "./data";
@@ -169,9 +171,7 @@ function buildWeeks(dances: Dance[], weekCount: number, endingAt = new Date()) {
   return weeks;
 }
 function cityOf(place: { city: string; prov: string }) {
-  const municipality = { beijing: "北京", shanghai: "上海", tianjin: "天津", chongqing: "重庆" };
-  const direct = municipality[place.prov as keyof typeof municipality];
-  return place.city ? direct ?? normCity(place.city) : "";
+  return place.city ? MUNICIPALITY_NAMES[place.prov] ?? normCity(place.city) : "";
 }
 
 // ---------- 小组件 ----------
@@ -193,21 +193,25 @@ function MapPin({ query, city, address, target }: MapPlace & { target?: PlaceTar
   );
 }
 
-function CatSticker({ img, label, line, className = "" }: { img: string; label: string; line: string; className?: string }) {
+function CatSticker({ cat, img, label, className = "" }: { cat: CatId; img: string; label: string; className?: string }) {
   const haptic = useContext(HapticContext);
   const [pats, setPats] = useState(0);
-  const [talking, setTalking] = useState(false);
+  const [line, setLine] = useState("");
   useEffect(() => {
-    if (!talking) return;
-    const timer = window.setTimeout(() => setTalking(false), 2200);
+    if (!line) return;
+    const timer = window.setTimeout(() => setLine(""), 2200);
     return () => window.clearTimeout(timer);
-  }, [pats, talking]);
+  }, [line]);
   return (
     <button type="button" className={`cat-sticker ${className}`} aria-label={label}
-      onClick={() => { haptic("light"); setPats((n) => n + 1); setTalking(true); }}
+      onClick={() => {
+        haptic("light");
+        setPats((n) => n + 1);
+        setLine(nextCatLine(cat));
+      }}
     >
       <img className={pats ? "pet" : undefined} key={pats} src={img} alt="" />
-      {talking ? <span className="cat-bubble" aria-live="polite" key={`talk-${pats}`}>{line}</span> : null}
+      {line ? <span className="cat-bubble" aria-live="polite" key={`talk-${pats}`}>{line}</span> : null}
     </button>
   );
 }
@@ -409,6 +413,39 @@ function MoodBackFace({ moodWord, date }: { moodWord: string; date: string }) {
   );
 }
 
+function MilestoneCelebration({ message, close }: { message: string; close: () => void }) {
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(close, 4500);
+    const dismissOutside = (event: MouseEvent) => {
+      if (!card.current?.contains(event.target as Node)) close();
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("click", dismissOutside, true);
+    document.addEventListener("keydown", dismissOnEscape);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("click", dismissOutside, true);
+      document.removeEventListener("keydown", dismissOnEscape);
+    };
+  }, [message, close]);
+
+  return (
+    <div className="celebrate-layer">
+      <aside className="celebrate" ref={card} aria-labelledby="milestone-title">
+        <img className="celebrate-sticker" src={orangeFlag} alt="" />
+        <div role="status">
+          <h2 id="milestone-title" className="hand">{message}</h2>
+          <p>这一顿的回忆，记在地图上啦。</p>
+        </div>
+        <button type="button" className="celebrate-close" onClick={close}>知道啦</button>
+      </aside>
+    </div>
+  );
+}
+
 function BgArt({ tab }: { tab: Tab }) {
   return (
     <div className={`bg-art bg-${tab}`} aria-hidden="true">
@@ -457,7 +494,7 @@ export function App() {
   const [focusDanceIso, setFocusDanceIso] = useState<string | null>(null);
   const [boxOpenSignal, setBoxOpenSignal] = useState(0);
   const toastTimer = useRef<number | null>(null);
-  const celTimer = useRef<number | null>(null);
+  const dismissCelebrate = useCallback(() => setCelebrate(null), []);
   const sheetDirtyRef = useRef(false);
   const markSheetDirty = useCallback((d: boolean) => {
     sheetDirtyRef.current = d;
@@ -517,8 +554,6 @@ export function App() {
   const showCelebrate = (msg: string) => {
     setToast(null);
     setCelebrate(msg);
-    if (celTimer.current) window.clearTimeout(celTimer.current);
-    celTimer.current = window.setTimeout(() => setCelebrate(null), 2800);
   };
 
   // 修复已知问题#6：首次启动数据库严格为空，iOS 层首开不自动调用
@@ -708,12 +743,7 @@ export function App() {
           }}
         />
       ) : null}
-      {celebrate ? (
-        <div className="celebrate" role="status">
-          <img src={orangeFlag} alt="" />
-          <span>{celebrate}</span>
-        </div>
-      ) : null}
+      {celebrate ? <MilestoneCelebration message={celebrate} close={dismissCelebrate} /> : null}
     </MapPlaceContext.Provider>
     </HapticContext.Provider>
   );
@@ -1060,7 +1090,7 @@ function HomeView({
 
         {/* 今天怎么样 · Daily Card 收纳盒 */}
         <div className="box-area">
-          <CatSticker className="box-sticker" img={catPartner} label="摸摸橘猫伙伴" line="我帮你看着卡片。" />
+          <CatSticker cat="partner" className="box-sticker" img={catPartner} label="摸摸橘猫伙伴" />
           <img
             className={`box-img${boxBounce ? " bounce" : ""}`}
             key={boxBounce}
@@ -1113,7 +1143,7 @@ function HomeView({
       <section aria-label="点亮的城市" className="xc-section sec-lit">
         <div className="cat-heading">
           <SecHead title="点亮" note="走到哪，吃到哪" />
-          <CatSticker img={catOrange} label="摸摸抱橘子的小猫" line="这颗分你一半。" />
+          <CatSticker cat="orange" img={catOrange} label="摸摸抱橘子的小猫" />
         </div>
         <div
           className="map-card map-card-link"
@@ -1222,7 +1252,7 @@ function HomeView({
         <img className="section-art art-wish" src={girlCatOrange} alt="" />
         <div className="cat-heading">
           <SecHead title="想吃清单" note="排排坐，等翻牌" />
-          <CatSticker img={catNap} label="摸摸打盹的小橘猫" line="我等着晚饭呢。" />
+          <CatSticker cat="nap" img={catNap} label="摸摸打盹的小橘猫" />
         </div>
         <div className="want-list">
           {data.wishlist.length === 0 ? (
@@ -1390,7 +1420,6 @@ function MapView({
   const litProvCount = litProvs.length;
   const litCityCount = new Set(data.shops.map(cityOf).filter(Boolean)).size;
   const posTable = PROV_CITY_POS[selectedProv];
-  const compactPins = sel.map && !ORIGINAL_PROVINCE_MAPS.has(selectedProv);
 
   const selectProv = (key: string) => {
     if (key === selectedProv) return;
@@ -1540,7 +1569,7 @@ function MapView({
         <img className="girl-map-img" src={girlMap} alt="拿着地图看的小姐姐" />
       </header>
 
-      <div className="map-stage">
+      <ZoomableMap className="map-stage" key={`china-${selectedProv}`}>
         <img className="map-base-img" src={mapChina} alt="手绘中国地图，点亮的省各钉着一颗小钉子" />
         {pinOrder.map((key) => {
           const p = provInfo(key);
@@ -1559,7 +1588,7 @@ function MapView({
             </button>
           );
         })}
-      </div>
+      </ZoomableMap>
 
       {pinOrder.some((key) => !litProvs.includes(key)) ||
       wishCitiesOfProv(selectedProv).some((c) => shopsOfCity(c).length === 0) ? (
@@ -1601,9 +1630,9 @@ function MapView({
         </button>
         <div className="prov-head">
           <div><span className="prov-name hand">{sel.full}</span><span className="prov-hint">点上面的省，可以换着看</span></div>
-          <CatSticker img={catPeek} label="摸摸探头的小三花" line="带我去逛逛？" />
+          <CatSticker cat="peek" img={catPeek} label="摸摸探头的小三花" />
         </div>
-        <div className={`map-stage prov-stage${compactPins ? " compact-pins" : ""}`} data-province={selectedProv} key={selectedProv}>
+        <ZoomableMap className="map-stage prov-stage compact-pins" province={selectedProv} key={selectedProv}>
           {sel.map ? (
             <img className="map-base-img" src={sel.map} alt={`${sel.full}手绘地图`} />
           ) : (
@@ -1631,7 +1660,7 @@ function MapView({
                 );
               })
             : null}
-        </div>
+        </ZoomableMap>
         <div className="city-chips" ref={cityChipsRef} role="group" aria-label="按城市筛选">
           {["全部", ...selCities].map((name) => {
             const wishOnly = name !== "全部" && shopsOfCity(name).length === 0 && wishCitiesOfProv(selectedProv).includes(name);
@@ -1933,7 +1962,7 @@ function TimelineView({
             <h2 className="view-title hand">时间线</h2>
             <p className="view-sub">吃过的、跳过的、收下的日子，都在这一条河里</p>
           </div>
-          <CatSticker img={catWalk} label="摸摸散步的小橘白" line="陪我慢慢走呀。" />
+          <CatSticker cat="walk" img={catWalk} label="摸摸散步的小橘白" />
         </div>
       </header>
 
@@ -2132,7 +2161,7 @@ function DanceView({
       <section aria-label="跳舞记录" className="xc-section sec-dance-rec">
         <div className="cat-heading">
           <SecHead title="跳舞记录" />
-          <CatSticker img={catStretch} label="摸摸伸懒腰的小奶牛猫" line="跳完也伸个懒腰。" />
+          <CatSticker cat="stretch" img={catStretch} label="摸摸伸懒腰的小奶牛猫" />
         </div>
         <div className="heat-card">
           {inRange.length === 0 ? (
@@ -3070,7 +3099,7 @@ function CardViewer({
         }}
       >
         <div className="viewer-inner">
-          <div className="viewer-face">
+          <div className="viewer-face front">
             <img className="cardface" src={face?.img} alt={`卡片：${card.name}`} />
           </div>
           <div className="viewer-face back">
