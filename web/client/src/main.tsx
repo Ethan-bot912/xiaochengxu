@@ -19,13 +19,7 @@ const queryClient = new QueryClient({
   },
 });
 
-// 字体全部自托管注入，页面不发任何外部请求。标题（.hand）霞鹜文楷：
-// 原版字体栈靠 Google Fonts + cursive 回退，在用户设备上回退落成黑体、
-// 和原版实际渲染的楷味对不上（马善政自托管也试过，笔触太重同样不对）。
-// 正文 Noto Sans SC：原先靠 index.html 的 Google Fonts 样式表链接，
-// 它阻塞渲染，在连不上 Google 的网络上请求长时间挂起、页面打不开
-// （壳报「无法加载此空间」）。两种字体都分片打包进构件，按
-// unicode-range 懒加载，渲染不依赖外部网络、各设备一致。
+// 马善政毛笔楷书和正文圆体分片随包提供，按 unicode-range 按需加载。
 installHandFont();
 installBodyFont();
 

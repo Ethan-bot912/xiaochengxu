@@ -7,7 +7,7 @@
 //
 // Run from the project root: `bun run build` (or `bun ./client/build.mjs`).
 
-import { rm } from "node:fs/promises";
+import { copyFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindPlugin from "bun-plugin-tailwind";
@@ -67,5 +67,8 @@ for (const output of result.outputs) {
     await Bun.write(output.path, text);
   }
 }
+
+const bodyFontLicense = "Xiaochengxu-Round-OFL.txt";
+await copyFile(join(CLIENT_DIR, "src/assets/fonts", bodyFontLicense), join(OUTDIR, "assets", bodyFontLicense));
 
 console.log(`client built -> ${OUTDIR}`);

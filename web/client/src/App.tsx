@@ -1,9 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiRequest, type ApiResponse } from "./api";
 import { nextCatLine, type CatId } from "./cat-lines";
+import { canAutoCloseCard, needsRedrawConfirmation } from "./card-draft";
 import { PlaceLookupSheet, type MapPlace } from "./PlaceLookupSheet";
-import { LocationFields, useFormPlace } from "./LocationFields";
+import { FormSheet, LocationFields, useFormPlace } from "./LocationFields";
+import { useLayerFocus } from "./useLayerFocus";
 import { ZoomableMap } from "./ZoomableMap";
 import { normalizeCity as normCity } from "./places";
 import { playNativeHaptic, type HapticStyle } from "./rpc";
@@ -180,7 +182,7 @@ function MapPin({ query, city, address }: MapPlace) {
   return (
     <button
       type="button"
-      className="place-pin"
+      className="row-icon-btn place-pin"
       aria-label="打开地图"
       aria-haspopup="dialog"
       onClick={(e) => {
@@ -188,7 +190,10 @@ function MapPin({ query, city, address }: MapPlace) {
         open({ query: query.trim(), city: city?.trim(), address: address?.trim() });
       }}
     >
-      <img src={navMap} alt="" />
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0Z" />
+        <circle cx="12" cy="10" r="2.4" />
+      </svg>
     </button>
   );
 }
@@ -203,14 +208,14 @@ function CatSticker({ cat, img, label, className = "" }: { cat: CatId; img: stri
     return () => window.clearTimeout(timer);
   }, [line]);
   return (
-    <button type="button" className={`cat-sticker ${className}`} aria-label={label}
+    <button type="button" className={`cat-sticker ${className}`} data-cat={cat} aria-label={label}
       onClick={() => {
         haptic("light");
         setPats((n) => n + 1);
         setLine(nextCatLine(cat));
       }}
     >
-      <img className={pats ? "pet" : undefined} key={pats} src={img} alt="" />
+      <span className="cat-idle"><img className={pats ? "pet" : undefined} key={pats} src={img} alt="" /></span>
       {line ? <span className="cat-bubble" aria-live="polite" key={`talk-${pats}`}>{line}</span> : null}
     </button>
   );
@@ -236,7 +241,7 @@ function Stars({ n }: { n: number }) {
   );
 }
 
-/** 原版样式的小圆按钮：点一下变「确认删」，再点才真删 */
+/** 点一次进入确认态，再点才删除。 */
 function DeleteAct({
   label,
   onDelete,
@@ -254,14 +259,18 @@ function DeleteAct({
     <button
       type="button"
       aria-label={armed ? `确认${label}` : label}
-      className={`want-act${armed ? " armed" : ""}`}
+      className={`row-icon-btn delete-act${armed ? " armed" : ""}`}
       onClick={(e) => {
         e.stopPropagation();
         if (armed) onDelete();
         else setArmed(true);
       }}
     >
-      {armed ? "确认删" : "删除"}
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4.5 7h15m-10-2V4h5v1m3.5 2-1 13H7L6 7" />
+        {armed ? <path d="m9 13 2 2 4-4" /> : <path d="M10 10v6m4-6v6" />}
+      </svg>
+      {armed ? <span className="delete-confirm" aria-hidden="true">删?</span> : null}
     </button>
   );
 }
@@ -355,7 +364,7 @@ function HeatScale() {
 }
 
 /** 舞蹈记录条（原版 .dance-rec）：日期时间加粗，时长舞种在副行 */
-function DanceRecLine({ d, seedTag }: { d: Dance; seedTag?: boolean }) {
+function DanceRecLine({ d, seedTag, onDelete }: { d: Dance; seedTag?: boolean; onDelete?: () => void }) {
   const dt = parseIso(d.date);
   return (
     <div className="dance-rec">
@@ -375,7 +384,10 @@ function DanceRecLine({ d, seedTag }: { d: Dance; seedTag?: boolean }) {
           {d.note ? ` · ${d.note}` : ""}
         </div>
       </div>
-      <MapPin query={d.studio} city={d.city} address={d.address} />
+      <div className="row-actions">
+        <MapPin query={d.studio} city={d.city} address={d.address} />
+        {onDelete ? <DeleteAct label="删除这条跳舞记录" onDelete={onDelete} /> : null}
+      </div>
     </div>
   );
 }
@@ -399,6 +411,8 @@ function MoodBackFace({ moodWord, date }: { moodWord: string; date: string }) {
 
 function MilestoneCelebration({ message, close }: { message: string; close: () => void }) {
   const card = useRef<HTMLElement>(null);
+  const dismiss = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => { dismiss.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     const timer = window.setTimeout(close, 4500);
     const dismissOutside = (event: MouseEvent) => {
@@ -418,13 +432,13 @@ function MilestoneCelebration({ message, close }: { message: string; close: () =
 
   return (
     <div className="celebrate-layer">
-      <aside className="celebrate" ref={card} aria-labelledby="milestone-title">
+      <aside className="celebrate" ref={card} role="dialog" aria-modal="true" aria-labelledby="milestone-title">
         <img className="celebrate-sticker" src={orangeFlag} alt="" />
         <div role="status">
           <h2 id="milestone-title" className="hand">{message}</h2>
           <p>这一顿的回忆，记在地图上啦。</p>
         </div>
-        <button type="button" className="celebrate-close" onClick={close}>知道啦</button>
+        <button type="button" className="celebrate-close" ref={dismiss} onClick={close}>知道啦</button>
       </aside>
     </div>
   );
@@ -473,6 +487,16 @@ export function App() {
   const [mapPlace, setMapPlace] = useState<MapPlace | null>(null);
   const [toast, setToast] = useState<{ message: string; fallback?: MapRequest } | null>(null);
   const [celebrate, setCelebrate] = useState<string | null>(null);
+  const modalOpen = Boolean(sheet || viewerCard || mapPlace || celebrate);
+  const backgroundFocus = useRef<HTMLElement | null>(null);
+  const wasModalOpen = useRef(false);
+  const rememberBackgroundFocus = (event: FocusEvent<HTMLElement>) => {
+    if (event.target instanceof HTMLElement) backgroundFocus.current = event.target;
+  };
+  useLayoutEffect(() => {
+    if (wasModalOpen.current && !modalOpen) backgroundFocus.current?.focus({ preventScroll: true });
+    wasModalOpen.current = modalOpen;
+  }, [modalOpen]);
   const [mapProv, setMapProv] = useState<string>("guangdong");
   const [mapCity, setMapCity] = useState<string>("全部");
   const [focusDanceIso, setFocusDanceIso] = useState<string | null>(null);
@@ -501,16 +525,6 @@ export function App() {
     if (sheetDirtyRef.current && !window.confirm("还没存的内容会丢掉，确定要关闭吗？")) return;
     finishSheet(sheet.token);
   };
-  useEffect(() => {
-    if (!sheet || mapPlace) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") requestCloseSheet();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sheet, mapPlace]);
-
   const showToast = (message: string, fallback?: MapRequest) => {
     setCelebrate(null);
     setToast({ message, fallback });
@@ -585,7 +599,7 @@ export function App() {
   return (
     <HapticContext.Provider value={haptic}>
     <MapPlaceContext.Provider value={showMapMenu}>
-      <div className="page">
+      <div className="page" inert={modalOpen} onFocus={rememberBackgroundFocus}>
         <BgArt tab={tab} />
         {state.isPending ? (
           <div className="state-box">
@@ -656,7 +670,8 @@ export function App() {
         )}
       </div>
 
-      <nav className="tabbar" aria-label="主导航">
+      <div className="top-safe-shade" aria-hidden="true" />
+      <nav className="tabbar" aria-label="主导航" inert={modalOpen} onFocus={rememberBackgroundFocus}>
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -675,15 +690,7 @@ export function App() {
       {sheet ? (
         <>
           <div className="scrim" onClick={requestCloseSheet} aria-hidden="true" />
-          <div key={sheet.token} className="sheet form-sheet" role="dialog" aria-modal="true">
-            <button
-              type="button"
-              className="sheet-close"
-              aria-label="关闭"
-              onClick={requestCloseSheet}
-            >
-              ×
-            </button>
+          <FormSheet key={sheet.token} close={requestCloseSheet} covered={Boolean(viewerCard || mapPlace || celebrate)}>
             {sheet.kind === "shop" ? (
               <ShopForm
                 data={data!}
@@ -707,19 +714,19 @@ export function App() {
             ) : (
               <MoodForm onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
             )}
-          </div>
+          </FormSheet>
         </>
       ) : null}
 
       {viewerCard ? (
-        <CardViewer card={viewerCard} close={() => setViewerCard(null)} showToast={showToast} />
+        <CardViewer card={viewerCard} close={() => setViewerCard(null)} showToast={showToast} covered={Boolean(mapPlace || celebrate)} />
       ) : null}
 
       {toast ? (
         <div className="toast">
           <span role="status">{toast.message}</span>
           {toast.fallback ? (
-            <button type="button" onClick={() => void openMap(toast.fallback!)}>
+            <button type="button" inert={modalOpen} onClick={() => void openMap(toast.fallback!)}>
               打开苹果地图
             </button>
           ) : null}
@@ -775,8 +782,6 @@ function HomeView({
   // 表情也点亮，但选择本身不会再写回 moods 表。
   const [pickedMood, setPickedMood] = useState(todayMoodFace ?? null);
   const [shake, setShake] = useState(0);
-  const todayIsoNow = todayIso();
-  const todayDraw = data.todayDraw && data.todayDraw.date === todayIsoNow ? data.todayDraw : null;
   const [draw, setDraw] = useState<{ card: TodayDraw; entry: number; repeated: boolean } | null>(null);
   const drawn = draw?.card;
   const savedCard = drawn && data.cards.find((card) =>
@@ -788,9 +793,13 @@ function HomeView({
   const keepInFlight = useRef(false);
   const [drawFlipped, setDrawFlipped] = useState(false);
   const [editedTags, setEditedTags] = useState<string[] | null>(null);
+  const [customTags, setCustomTags] = useState<string[]>([]);
+  const [tagDraft, setTagDraft] = useState<string | null>(null);
   const savedTags = savedCard?.tags ?? [];
   const drawTags = editedTags ?? savedTags;
   const tagsChanged = drawTags.length !== savedTags.length || drawTags.some((tag) => !savedTags.includes(tag));
+  const autoClose = canAutoCloseCard(Boolean(savedCard), tagsChanged, tagDraft);
+  const needsManualKeep = !savedCard && !autoClose;
   const [keeping, setKeeping] = useState(false);
   const [boxOpen, setBoxOpen] = useState(false);
   const [boxBounce, setBoxBounce] = useState(0);
@@ -819,6 +828,8 @@ function HomeView({
     mutationFn: (args: Parameters<typeof api.drawTodayCard>[0]) => api.drawTodayCard(args),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["state"] }),
   });
+  const drawing = drawTodayCardMutation.isPending;
+  const cardBusy = keeping || drawing;
   // 修复已知问题#2：点选小橙表情只影响本地 pickedMood 状态（决定抽卡时
   // 带哪种心情），不再调用 addMood——不会写入也不会覆盖「心情」记录。
   const pickMood = (f: (typeof MOOD_FACES)[number]) => {
@@ -858,12 +869,19 @@ function HomeView({
     drawEntry.current += 1;
     setDraw({ card, repeated, entry: drawEntry.current });
     setDrawFlipped(false);
-    if (drawn?.date !== card.date) setEditedTags(null);
+    if (drawn?.date !== card.date) {
+      setEditedTags(null);
+      setCustomTags([]);
+      setTagDraft(null);
+    }
   };
 
   const drawCard = () => {
-    if (keepInFlight.current || drawTodayCardMutation.isPending) return;
-    const existing = todayDraw ?? (drawn?.date === todayIsoNow ? drawn : null);
+    if (keepInFlight.current || drawing) return;
+    const date = todayIso();
+    const existing = data.todayDraw?.date === date ? data.todayDraw : drawn?.date === date ? drawn : null;
+    if ((existing || pickedMood) && needsRedrawConfirmation(drawn?.date, date, tagsChanged, tagDraft) &&
+        !window.confirm("上一张卡的标签还没存，确定放弃并抽今天的卡吗？")) return;
     if (existing) {
       haptic("medium");
       revealCard(existing, true);
@@ -882,7 +900,7 @@ function HomeView({
     const faceIndex = poolRef.current;
     haptic("medium");
     drawTodayCardMutation.mutate(
-      { date: todayIsoNow, faceIndex, name: face.name, moodWord: pickedMood.word },
+      { date, faceIndex, name: face.name, moodWord: pickedMood.word },
       {
         onSuccess: (res) => revealCard(res, res.alreadyDrawn),
         onError: () => showToast("没抽成，再试一次呀"),
@@ -890,14 +908,15 @@ function HomeView({
     );
   };
 
-  const keepCard = async (collectMissing: boolean) => {
-    if (!drawn || keepInFlight.current) return;
+  const keepCard = async (mode: "save" | "idle" | "discard") => {
+    if (!drawn || keepInFlight.current || drawing || (mode === "idle" && !autoClose)) return;
+    const shouldSave = mode !== "discard" && (savedCard ? tagsChanged : mode === "save");
     keepInFlight.current = true;
     window.clearTimeout(idleTimer.current);
     setKeeping(true);
     const animation = new Promise<void>((resolve) => window.setTimeout(resolve, 680));
     try {
-      if (savedCard ? tagsChanged : collectMissing) {
+      if (shouldSave) {
         await collectMutation.mutateAsync({
           faceIndex: drawn.faceIndex,
           name: drawn.name,
@@ -911,8 +930,10 @@ function HomeView({
       setBoxBounce((n) => n + 1);
       setDraw(null);
       setEditedTags(null);
-      if (savedCard && tagsChanged) showToast("标签更新啦");
-      if (!savedCard && collectMissing) {
+      setCustomTags([]);
+      setTagDraft(null);
+      if (savedCard && shouldSave) showToast("标签更新啦");
+      if (!savedCard && shouldSave) {
         const count = queryClient.getQueryData<State>(["state"])?.cards.length;
         showToast(count && count % 10 === 0 ? `收好第 ${count} 张卡` : "收进盒子啦");
       }
@@ -923,19 +944,37 @@ function HomeView({
       setKeeping(false);
     }
   };
-  const keepIdleCard = useEffectEvent(() => { void keepCard(false); });
+  const keepIdleCard = useEffectEvent(() => { void keepCard("idle"); });
   useEffect(() => {
-    if (!draw) return;
+    if (!draw || !autoClose || cardBusy) return;
     idleTimer.current = window.setTimeout(keepIdleCard, 20_000);
     return () => window.clearTimeout(idleTimer.current);
-  }, [draw, drawFlipped, editedTags]);
+  }, [draw, drawFlipped, editedTags, autoClose, cardBusy]);
+
+  const selectTag = (tag: string) => {
+    if (drawTags.includes(tag)) return true;
+    if (drawTags.length >= 8) {
+      showToast("一张卡最多选 8 个标签。");
+      return false;
+    }
+    setEditedTags([...drawTags, tag]);
+    return true;
+  };
+  const addCustomTag = () => {
+    const tag = tagDraft?.trim().normalize("NFC");
+    if (!tag || !selectTag(tag)) return;
+    if (!CARD_TAGS.includes(tag) && !savedTags.includes(tag) && !customTags.includes(tag)) {
+      setCustomTags([...customTags, tag]);
+    }
+    setTagDraft(null);
+  };
 
   useEffect(() => {
     if (draw) drawZone.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [draw]);
 
   const flipDrawn = () => {
-    if (keepInFlight.current) return;
+    if (keepInFlight.current || drawing) return;
     haptic("light");
     setDrawFlipped((v) => !v);
   };
@@ -1016,7 +1055,7 @@ function HomeView({
           <span role="status">{pickedMood ? <>今天是 <b>{pickedMood.word}</b> 的一颗小橙。</> : "今天，你是哪一颗小橙呀？"}</span>
           <span key={emoticon} className="mood-emoticon" aria-hidden="true">{emoticon}</span>
         </p>
-        <button type="button" className="gen-btn" onClick={drawCard} disabled={keeping || drawTodayCardMutation.isPending}>
+        <button type="button" className="gen-btn" onClick={drawCard} disabled={cardBusy}>
           抽一张今日卡
         </button>
 
@@ -1051,25 +1090,44 @@ function HomeView({
               <div className="draw-flip-hint">点卡片翻个面，背面藏着今天的心情</div>
             </div>
             <div className="draw-tags" role="group" aria-label="给这张卡选标签">
-              {[...new Set([...CARD_TAGS, ...savedTags])].map((tag) => (
+              {[...new Set([...CARD_TAGS, ...savedTags, ...customTags])].map((tag) => (
                 <button
                   key={tag}
                   type="button"
                   className={`chip${drawTags.includes(tag) ? " on" : ""}`}
                   aria-pressed={drawTags.includes(tag)}
-                  disabled={keeping}
-                  onClick={() => setEditedTags((prev) => {
-                    const current = prev ?? savedTags;
-                    return current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag];
-                  })}
+                  disabled={cardBusy}
+                  onClick={() => {
+                    if (drawTags.includes(tag)) setEditedTags(drawTags.filter((t) => t !== tag));
+                    else selectTag(tag);
+                  }}
                 >
                   {tag}
                 </button>
               ))}
+              {tagDraft === null ? (
+                <button type="button" className="chip add-card-tag" disabled={cardBusy} onClick={() => setTagDraft("")}>＋ 自定义</button>
+              ) : (
+                <form className="card-tag-editor" onSubmit={(event) => { event.preventDefault(); if (!cardBusy) addCustomTag(); }}>
+                  <input aria-label="自定义标签" placeholder="最多 12 字" maxLength={12} value={tagDraft} autoFocus disabled={cardBusy}
+                    onChange={(event) => setTagDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") setTagDraft(null);
+                      if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault();
+                    }} />
+                  <button type="submit" disabled={cardBusy || !tagDraft.trim()}>添加</button>
+                  <button type="button" aria-label="取消自定义标签" disabled={cardBusy} onClick={() => setTagDraft(null)}>×</button>
+                </form>
+              )}
             </div>
-            <button type="button" className="keep-btn" disabled={keeping} onClick={() => { haptic("light"); void keepCard(true); }}>
-              {savedCard ? (tagsChanged ? "更新标签并收起" : "已在盒子里（点此收起）") : "收进盒子"}
+            {needsManualKeep ? <p className="draw-keep-note" role="status">
+              {tagDraft !== null ? "添加或取消自定义标签后，就可以收藏进盒子。" : "新标签还没存，收藏进盒子就能留下。"}
+            </p> : null}
+            <button type="button" className="keep-btn" disabled={cardBusy || tagDraft !== null} onClick={() => { haptic("light"); void keepCard("save"); }}>
+              {savedCard ? (tagsChanged ? "更新标签并收起" : "已在盒子里（点此收起）") : "收藏进盒子"}
             </button>
+            {needsManualKeep ? <button type="button" className="draw-discard" disabled={cardBusy}
+              onClick={() => void keepCard("discard")}>放弃标签并收起</button> : null}
           </div>
         ) : null}
 
@@ -1153,7 +1211,7 @@ function HomeView({
               strokeDasharray="1 7"
               opacity="0.75"
             />
-            <g fontFamily="Noto Sans SC, sans-serif" fontSize="11.5" fill="#6F6558">
+            <g fontFamily="Xiaochengxu Round, PingFang SC, sans-serif" fontSize="11.5" fill="#6F6558">
               {HOME_PINS.map((p) => {
                 const n = cityCount.get(p.city) ?? 0;
                 const lit = n > 0;
@@ -1261,11 +1319,10 @@ function HomeView({
                     {w.note ? ` · ${w.note}` : ""}
                   </div>
                 </div>
-                <div className="want-actions">
-                  <MapPin query={w.name} city={w.city} address={w.address} />
+                <div className="row-actions">
                   <button
                     type="button"
-                    className="want-act eat"
+                    className="wish-eat"
                     aria-label={`把${w.name}记成吃过了`}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -1282,6 +1339,7 @@ function HomeView({
                   >
                     吃过了
                   </button>
+                  <MapPin query={w.name} city={w.city} address={w.address} />
                   <DeleteAct
                     label={`删除想吃的${w.name}`}
                     onDelete={() => deleteWishMutation.mutate(w.id)}
@@ -1444,32 +1502,38 @@ function MapView({
         ) : null}
         {shopList.map((s) => (
           <div key={s.id} className="shop-item">
-            <button
-              type="button"
-              className="shop-row"
-              aria-label={`${s.name}，点开看小细节`}
-              aria-expanded={openShopId === s.id}
-              onClick={() => setOpenShopId(openShopId === s.id ? null : s.id)}
-            >
-              <img src={CAT_MAP.get(s.cat)?.img ?? CAT_MAP.get("other")!.img} alt="" />
-              <span className="shop-main">
-                <span className="shop-name">
-                  {s.name}
-                  {s.isSeed ? <SeedTag /> : null}
+            <div className="shop-summary">
+              <button
+                type="button"
+                className="shop-row"
+                aria-label={`${s.name}，点开看小细节`}
+                aria-expanded={openShopId === s.id}
+                onClick={() => setOpenShopId(openShopId === s.id ? null : s.id)}
+              >
+                <img src={CAT_MAP.get(s.cat)?.img ?? CAT_MAP.get("other")!.img} alt="" />
+                <span className="shop-main">
+                  <span className="shop-name">
+                    {s.name}
+                    {s.isSeed ? <SeedTag /> : null}
+                  </span>
+                  <span className="shop-cat" style={{ display: "block" }}>
+                    {CAT_MAP.get(s.cat)?.name ?? "其他"} · {s.city}
+                  </span>
                 </span>
-                <span className="shop-cat" style={{ display: "block" }}>
-                  {CAT_MAP.get(s.cat)?.name ?? "其他"} · {s.city}
+                <span className="shop-right">
+                  <span className="shop-stars" aria-label={`${s.stars} 星`}>
+                    <Stars n={s.stars} />
+                  </span>
+                  <span className="shop-date" style={{ display: "block" }}>
+                    {fmtMD(s.date)}
+                  </span>
                 </span>
-              </span>
-              <span className="shop-right">
-                <span className="shop-stars" aria-label={`${s.stars} 星`}>
-                  <Stars n={s.stars} />
-                </span>
-                <span className="shop-date" style={{ display: "block" }}>
-                  {fmtMD(s.date)}
-                </span>
-              </span>
-            </button>
+              </button>
+              <div className="row-actions">
+                <MapPin query={s.name} city={s.city} address={s.address} />
+                <DeleteAct label={`删除${s.name}`} onDelete={() => deleteShopMutation.mutate(s.id)} />
+              </div>
+            </div>
             {openShopId === s.id ? (
               <div className="shop-detail" style={{ display: "block" }}>
                 {fmtMD(s.date)}去 · {CAT_MAP.get(s.cat)?.name ?? "其他"}，记了 {s.stars} 颗星
@@ -1477,7 +1541,6 @@ function MapView({
                 {s.note ? ` · ${s.note}` : ""}
                 {s.photoUrl ? <img className="shop-photo" src={s.photoUrl} alt={`${s.name}的照片`} /> : null}
                 <div className="shop-del">
-                  <MapPin query={s.name} city={s.city} address={s.address} />
                   <button
                     type="button"
                     className="shop-edit-btn"
@@ -1493,7 +1556,6 @@ function MapView({
                   >
                     编辑
                   </button>
-                  <DeleteAct label={`删除${s.name}`} onDelete={() => deleteShopMutation.mutate(s.id)} />
                 </div>
               </div>
             ) : null}
@@ -1515,26 +1577,28 @@ function MapView({
                   {w.note ? ` · ${w.note}` : ""}
                 </div>
               </div>
-              <MapPin query={w.name} city={w.city} address={w.address} />
-              <button
-                type="button"
-                className="want-act eat"
-                aria-label={`把${w.name}记成吃过了`}
-                onClick={() =>
-                  openSheet({
-                    kind: "shop",
-                    title: "吃过了 · 记下来",
-                    hint: "店名和城市给你填好啦，补上星星就齐。",
-                    wish: w,
-                    name: w.name,
-                    city: w.city,
-                    note: w.note,
-                  })
-                }
-              >
-                吃过了
-              </button>
-              <DeleteAct label={`删除想吃的${w.name}`} onDelete={() => deleteWishMutation.mutate(w.id)} />
+              <div className="row-actions">
+                <button
+                  type="button"
+                  className="wish-eat"
+                  aria-label={`把${w.name}记成吃过了`}
+                  onClick={() =>
+                    openSheet({
+                      kind: "shop",
+                      title: "吃过了 · 记下来",
+                      hint: "店名和城市给你填好啦，补上星星就齐。",
+                      wish: w,
+                      name: w.name,
+                      city: w.city,
+                      note: w.note,
+                    })
+                  }
+                >
+                  吃过了
+                </button>
+                <MapPin query={w.name} city={w.city} address={w.address} />
+                <DeleteAct label={`删除想吃的${w.name}`} onDelete={() => deleteWishMutation.mutate(w.id)} />
+              </div>
             </div>
           </div>
         ))}
@@ -2156,12 +2220,7 @@ function DanceView({
           ) : (
             <div className="dance-records plain">
               {inRange.map((d) => (
-                <div key={d.id} style={{ display: "flex", alignItems: "flex-start", gap: 6 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <DanceRecLine d={d} seedTag />
-                  </div>
-                  <DeleteAct label="删除这条跳舞记录" onDelete={() => deleteDanceMutation.mutate(d.id)} />
-                </div>
+                <DanceRecLine key={d.id} d={d} seedTag onDelete={() => deleteDanceMutation.mutate(d.id)} />
               ))}
             </div>
           )}
@@ -2949,15 +3008,19 @@ function CardViewer({
   card,
   close,
   showToast,
+  covered,
 }: {
   card: Card;
   close: () => void;
   showToast: (m: string) => void;
+  covered: boolean;
 }) {
   const haptic = useContext(HapticContext);
   const queryClient = useQueryClient();
   const [flipped, setFlipped] = useState(false);
   const [armed, setArmed] = useState(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const focus = useLayerFocus(covered, () => closeButton.current);
   const del = useMutation({
     mutationFn: () => api.deleteCard({ id: card.id }),
     onSuccess: () => {
@@ -2972,7 +3035,10 @@ function CardViewer({
     (card.tags.length ? ` · ${card.tags.join("、")}` : "") +
     (card.moodWord ? ` · 那天是${card.moodWord}的` : "");
   return (
-    <div className="viewer" role="dialog" aria-modal="true" onClick={close}>
+    <div {...focus} className="viewer" role="dialog" aria-modal="true" aria-label={card.name} inert={covered} onClick={close}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") { event.stopPropagation(); close(); }
+      }}>
       <div
         className={`viewer-flip${flipped ? " flipped" : ""}`}
         onClick={(e) => {
@@ -3011,7 +3077,7 @@ function CardViewer({
           {card.moodWord ? "点卡片翻个面，背面是那天的心情" : "点卡片翻个面看看"}
         </div>
       </div>
-      <button type="button" className="viewer-close" onClick={(e) => { e.stopPropagation(); haptic("light"); close(); }}>
+      <button type="button" ref={closeButton} className="viewer-close" onClick={(e) => { e.stopPropagation(); haptic("light"); close(); }}>
         收回盒子
       </button>
       <button

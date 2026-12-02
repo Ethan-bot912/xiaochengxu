@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import navMap from "./assets/nav-map.png";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { useLayerFocus } from "./useLayerFocus";
 import { CITY_PROV, MUNICIPALITY_NAMES, PROVINCES, PROV_CITY_POS } from "./data";
 import type { MapPlace } from "./PlaceLookupSheet";
 import { normalizeCity, parsePlaceShare, type PlaceResult } from "./places";
@@ -53,17 +54,61 @@ export function addressCityStatus(original: string, { city, address }: Pick<Form
   return { originalCity, needsReview: Boolean(originalCity && normalized && normalized !== originalCity) };
 }
 
-function CityPicker({ initialProvince, choose }: {
+const CityPickerSlot = createContext<{
+  mount: HTMLDivElement | null;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+} | null>(null);
+
+export function FormSheet({ close, children, covered }: { close: () => void; children: ReactNode; covered: boolean }) {
+  const [mount, setMount] = useState<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const focus = useLayerFocus(covered, () =>
+    open ? mount?.querySelector<HTMLButtonElement>(".city-picker-back") ?? null : closeButton.current,
+  );
+  useEffect(() => {
+    if (covered) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape") return;
+      if (open) setOpen(false);
+      else close();
+    };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [open, covered, close]);
+
+  return (
+    <div {...focus} className={`sheet form-sheet${open ? " choosing-city" : ""}`} role="dialog" aria-modal="true"
+      aria-label={open ? "选择城市" : "记一笔"} inert={covered}>
+      <div className="sheet-grabber" aria-hidden="true" />
+      <div className="sheet-form-body" inert={open}>
+        <button type="button" className="sheet-close" ref={closeButton} aria-label="关闭" onClick={close}>×</button>
+        <CityPickerSlot.Provider value={{ mount, open, setOpen }}>{children}</CityPickerSlot.Provider>
+      </div>
+      <div className="sheet-city-layer" ref={setMount} inert={!open} />
+    </div>
+  );
+}
+
+function CityPicker({ initialProvince, choose, back }: {
   initialProvince?: string;
   choose: (city: string, province: string) => void;
+  back: () => void;
 }) {
   const [province, setProvince] = useState(initialProvince);
   const [keyword, setKeyword] = useState("");
+  const backButton = useRef<HTMLButtonElement>(null);
   const groups = filterCityChoices(keyword);
   const active = groups.find(({ key }) => key === province) ?? groups[0];
+  useLayoutEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
 
   return (
-    <section className="city-picker" aria-label="离线选城市">
+    <section className="city-picker" aria-labelledby="city-picker-title">
+      <div className="city-picker-head">
+        <button type="button" className="city-picker-back" ref={backButton} onClick={back}><span aria-hidden="true">‹</span> 返回</button>
+        <h3 id="city-picker-title" className="hand">选择城市</h3>
+      </div>
       <input type="search" aria-label="筛选省或市" placeholder="搜省或市，如广东 深圳" value={keyword}
         onChange={(event) => setKeyword(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
       {active ? (
@@ -79,7 +124,7 @@ function CityPicker({ initialProvince, choose }: {
             ))}
           </div>
         </div>
-      ) : <p className="place-note">没找到这个城市，可以直接填在上面。</p>}
+      ) : <p className="place-note">没找到这个城市，可以返回手填。</p>}
     </section>
   );
 }
@@ -97,7 +142,8 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
 }) {
   const { name, city, address, province } = place;
   const label = kind === "dance" ? "舞房" : "店名";
-  const [picker, setPicker] = useState(false);
+  const picker = useContext(CityPickerSlot)!;
+  const [pickerVisit, setPickerVisit] = useState(0);
   const [showAddress, setShowAddress] = useState(Boolean(address));
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [composing, setComposing] = useState(false);
@@ -110,6 +156,7 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
   const [addressCity, setAddressCity] = useState("");
   const [suggestions, setSuggestions] = useState<{ key: string; items: PlaceSuggestion[] }>();
   const input = useRef<HTMLInputElement>(null);
+  const pickerButton = useRef<HTMLButtonElement>(null);
   const nameGroup = useRef<HTMLDivElement>(null);
   const needsDefaultCity = useRef(!city.trim());
   const edits = useRef(0);
@@ -120,6 +167,9 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
     placeRef.current = place;
     changeRef.current = change;
   }, [place, change]);
+  useLayoutEffect(() => {
+    if (!picker.open && pickerVisit > 0) pickerButton.current?.focus({ preventScroll: true });
+  }, [picker.open, pickerVisit]);
 
   const query = name.trim();
   const normalized = normalizeCity(city);
@@ -186,9 +236,10 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
     setAddressCity((original) => addressCityStatus(original, current).originalCity);
     edit(next, true);
   };
+  const closePicker = () => picker.setOpen(false);
   const chooseCity = (nextCity: string, nextProvince?: string) => {
     changeCity({ ...placeRef.current, city: nextCity, province: nextProvince });
-    setPicker(false);
+    closePicker();
   };
   const fill = (result: PlaceResult, fromPaste = false) => {
     edit({
@@ -200,7 +251,6 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
     setAddressCity("");
     setShowAddress(Boolean(result.address));
     setShowSuggestions(false);
-    setPicker(false);
     input.current?.blur();
     if (fromPaste) showToast(`已从分享文字填好${label}和地址`);
   };
@@ -221,10 +271,7 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
       const next = mergeLocatedCity(current, location.city, cityRevision, cityEdits.current);
       if (next) {
         if (!current.city.trim() && cityRevision === 0) setDefaultCity(next.city, next.province);
-        else {
-          changeCity(next);
-          setPicker(false);
-        }
+        else changeCity(next);
       }
       if (openNearby) setShowSuggestions(true);
     }
@@ -269,7 +316,7 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
   };
   return (
     <div className="place-fields">
-      <div className="place-name-group" ref={nameGroup} onBlur={(event) => {
+      <div className="place-name-group place-field" ref={nameGroup} onBlur={(event) => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setShowSuggestions(false);
       }} onKeyDown={(event) => {
         if (event.key === "Escape" && showSuggestions) {
@@ -287,7 +334,7 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
         <input id={`${prefix}-name`} ref={input} className="place-name-input" type="text" autoComplete="off"
           placeholder={kind === "dance" ? "输入舞房名，也可以直接记" : "输入店名，也可以直接记"}
           maxLength={60} value={name}
-          onFocus={() => { setShowSuggestions(true); setPicker(false); }}
+          onFocus={() => setShowSuggestions(true)}
           onChange={(event) => { edit({ ...place, name: event.target.value }); setShowSuggestions(true); }}
           onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
           onPaste={(event) => {
@@ -316,52 +363,63 @@ export function LocationFields({ prefix, kind, place, change, setDefaultCity, op
             {query ? <button type="button" className="place-link" onClick={external}>去高德或点评找 ↗</button> : null}
           </div>
         ) : null}
-      </div>
-      {recentNames.length ? (
-        <div className="f-chips" aria-label="最近舞房">
-          {recentNames.map((recent) => <button key={recent} type="button" className={`f-chip${name === recent ? " on" : ""}`}
-            onClick={() => edit({ ...place, name: recent })}>{recent}</button>)}
-        </div>
-      ) : null}
-      <div className="place-field-head">
-        <label className="f-label" htmlFor={`${prefix}-city`}>城市{kind === "dance" ? "（选填）" : ""}</label>
-        <button type="button" className="place-control" onClick={() => void locate()} disabled={locating}>
-          <span aria-hidden="true">📍</span> {locating ? "定位中…" : "定位"}
-        </button>
-      </div>
-      <div className="place-city-row">
-        <input id={`${prefix}-city`} type="text" placeholder="可手填城市" value={city}
-          onChange={(event) => changeCity({ ...placeRef.current, city: event.target.value, province: undefined })} />
-        <button type="button" className="place-control pick-city" aria-expanded={picker}
-          onClick={() => { setPicker(!picker); setShowSuggestions(false); }}>
-          <img src={navMap} alt="" /> 选城市 ▾
-        </button>
-      </div>
-      {recentCities.length ? (
-        <div className="f-chips" aria-label="常用城市">
-          {recentCities.map((recent) => <button key={recent} type="button" className={`f-chip${normalized === recent ? " on" : ""}`}
-            onClick={() => chooseCity(recent)}>{recent}</button>)}
-        </div>
-      ) : null}
-      {picker ? <CityPicker initialProvince={province ?? CITY_PROV[normalized]} choose={chooseCity} /> : null}
-      {address || showAddress ? (
-        <>
-          <label className="f-label" htmlFor={`${prefix}-address`}>详细地址（选填）</label>
-          <div className="place-address-row">
-            <input id={`${prefix}-address`} value={address} placeholder="街道、门牌号或商场楼层" maxLength={160}
-              onChange={(event) => { edit({ ...place, address: event.target.value }); setAddressCity(""); }} />
-            <button type="button" className="place-control" aria-label="清空详细地址" onClick={() => {
-              edit({ ...place, address: "" });
-              setAddressCity("");
-              setShowAddress(false);
-            }}>×</button>
+        {recentNames.length ? (
+          <div className="f-chips" aria-label="最近舞房">
+            {recentNames.map((recent) => <button key={recent} type="button" className={`f-chip${name === recent ? " on" : ""}`}
+              onClick={() => edit({ ...place, name: recent })}>{recent}</button>)}
           </div>
-          {addressNeedsReview ? (
-            <p className="place-note" role="status">城市已改，记得核对一下街道地址。</p>
-          ) : null}
-        </>
-      ) : <button type="button" className="place-link add-address" onClick={() => setShowAddress(true)}>＋ 详细地址（选填）</button>}
+        ) : null}
+      </div>
+      <div className="place-field">
+        <div className="place-field-head">
+          <label className="f-label" htmlFor={`${prefix}-city`}>城市{kind === "dance" ? "（选填）" : ""}</label>
+          <button type="button" className="place-control" onClick={() => void locate()} disabled={locating}>
+            <span aria-hidden="true">📍</span> {locating ? "定位中…" : "定位"}
+          </button>
+        </div>
+        <div className="place-city-row">
+          <input id={`${prefix}-city`} type="text" placeholder="可手填城市" value={city}
+            onChange={(event) => changeCity({ ...placeRef.current, city: event.target.value, province: undefined })} />
+          <button type="button" className="place-control pick-city" ref={pickerButton} aria-expanded={picker.open}
+            onClick={() => {
+              setShowSuggestions(false);
+              setPickerVisit((n) => n + 1);
+              picker.setOpen(true);
+            }}>
+            选城市 <span aria-hidden="true">›</span>
+          </button>
+        </div>
+        {recentCities.length ? (
+          <div className="f-chips" aria-label="常用城市">
+            {recentCities.map((recent) => <button key={recent} type="button" className={`f-chip${normalized === recent ? " on" : ""}`}
+              onClick={() => chooseCity(recent)}>{recent}</button>)}
+          </div>
+        ) : null}
+      </div>
+      <div className="place-field">
+        {address || showAddress ? (
+          <>
+            <label className="f-label" htmlFor={`${prefix}-address`}>详细地址（选填）</label>
+            <div className="place-address-row">
+              <input id={`${prefix}-address`} value={address} placeholder="街道、门牌号或商场楼层" maxLength={160}
+                onChange={(event) => { edit({ ...place, address: event.target.value }); setAddressCity(""); }} />
+              <button type="button" className="place-control" aria-label="清空详细地址" onClick={() => {
+                edit({ ...place, address: "" });
+                setAddressCity("");
+                setShowAddress(false);
+              }}>×</button>
+            </div>
+            {addressNeedsReview ? (
+              <p className="place-note" role="status">城市已改，记得核对一下街道地址。</p>
+            ) : null}
+          </>
+        ) : <button type="button" className="place-link add-address" onClick={() => setShowAddress(true)}>＋ 详细地址（选填）</button>}
+      </div>
       {note ? <p className="place-note" role="status">{note}</p> : null}
+      {picker.mount && pickerVisit > 0 ? createPortal(
+        <CityPicker key={pickerVisit} initialProvince={province ?? CITY_PROV[normalized]} choose={chooseCity} back={closePicker} />,
+        picker.mount,
+      ) : null}
     </div>
   );
 }
