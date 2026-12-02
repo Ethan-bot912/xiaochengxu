@@ -11,6 +11,7 @@ import WebKit
 final class XCXMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
     private let dispatcher: ActionDispatcher
     @MainActor private var hapticPlayers: [HapticStyle: () -> Void] = [:]
+    @MainActor private lazy var places = XCXPlaces()
 
     init(dispatcher: ActionDispatcher) {
         self.dispatcher = dispatcher
@@ -25,6 +26,10 @@ final class XCXMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
             case "openExternalMap": return await openExternalMap(body["args"])
             case "readClipboard": return await readClipboard(body["args"])
             case "searchPlaces": return await searchPlaces(body["args"])
+            case "getLocationContext", "requestCurrentPlace":
+                return await locationContext(body["args"], askByDefault: body["action"] as? String == "requestCurrentPlace")
+            case "completePlaces": return await completePlaces(body["args"])
+            case "resolvePlace": return await resolvePlace(body["args"])
             case "haptic": return haptic(body["args"], in: message.webView)
             default: break
             }
@@ -119,41 +124,8 @@ final class XCXMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
         guard let args = args as? [String: Any],
               let query = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !query.isEmpty else { return (nil, "先写个要找的地点呀") }
-        let city = PlaceLookup.normalizeCity(args["city"] as? String ?? "")
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = city.isEmpty || query.contains(city) ? query : "\(city) \(query)"
-        request.resultTypes = [.pointOfInterest, .address]
-        let knownCities = args["knownCities"] as? [String] ?? []
         do {
-            let response = try await MKLocalSearch(request: request).start()
-            var places: [PlaceResult] = []
-            for item in response.mapItems {
-                guard let name = item.name else { continue }
-                let fullAddress: String
-                let locality: String
-                if #available(iOS 26.0, *) {
-                    let representations = item.addressRepresentations
-                    guard let address = representations?.fullAddress(includingRegion: false, singleLine: true)
-                            ?? item.address?.fullAddress else { continue }
-                    fullAddress = address
-                    locality = representations?.cityName ?? ""
-                } else {
-                    let placemark = item.placemark
-                    locality = placemark.locality ?? placemark.administrativeArea ?? ""
-                    var seen = Set([locality, placemark.administrativeArea ?? ""])
-                    fullAddress = [placemark.subAdministrativeArea, placemark.subLocality,
-                                   placemark.thoroughfare, placemark.subThoroughfare]
-                        .compactMap { $0 }
-                        .filter { seen.insert($0).inserted }
-                        .joined(separator: placemark.isoCountryCode == "CN" ? "" : " ")
-                }
-                let result = PlaceLookup.fromAddress(name: name, fullAddress: fullAddress,
-                                                     cityHint: locality, knownCities: knownCities)
-                guard !result.address.isEmpty, !places.contains(result) else { continue }
-                places.append(result)
-                if places.count == 8 { break }
-            }
-            return placeReply(places)
+            return try await placeReply(places.searchPlaces(query: query, city: city(in: args), knownCities: args["knownCities"] as? [String] ?? []))
         } catch let error as MKError where error.code == .placemarkNotFound {
             return placeReply([PlaceResult]())
         } catch {
@@ -161,9 +133,44 @@ final class XCXMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
+    @MainActor
+    private func locationContext(_ args: Any?, askByDefault: Bool) async -> (Any?, String?) {
+        let args = args as? [String: Any] ?? [:]
+        let kind = args["kind"] as? String
+        return await placeReply(places.locationContext(askPermission: args["requestPermission"] as? Bool ?? askByDefault,
+                                                        kind: ["shop", "dance"].contains(kind) ? kind : nil,
+                                                        knownCities: args["knownCities"] as? [String] ?? []))
+    }
+
+    @MainActor
+    private func completePlaces(_ args: Any?) async -> (Any?, String?) {
+        guard let args = args as? [String: Any],
+              let query = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              query.count >= 2 else { return placeReply([XCXPlaces.Suggestion]()) }
+        return await placeReply(places.complete(query: query, city: city(in: args), coordinate: coordinate(in: args)))
+    }
+
+    @MainActor
+    private func resolvePlace(_ args: Any?) async -> (Any?, String?) {
+        let args = args as? [String: Any] ?? [:]
+        return await placeReply(places.resolve(id: args["completionId"] as? String, title: args["title"] as? String ?? "",
+                                               subtitle: args["subtitle"] as? String ?? "", city: city(in: args),
+                                               coordinate: coordinate(in: args), knownCities: args["knownCities"] as? [String] ?? []))
+    }
+
+    private func city(in args: [String: Any]) -> String {
+        PlaceLookup.normalizeCity(args["city"] as? String ?? "")
+    }
+
+    private func coordinate(in args: [String: Any]) -> CLLocationCoordinate2D? {
+        guard let lat = args["lat"] as? Double, let lng = args["lng"] as? Double else { return nil }
+        let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
+    }
+
     private func placeReply(_ value: some Encodable) -> (Any?, String?) {
         guard let data = try? JSONEncoder().encode(value),
-              let result = try? JSONSerialization.jsonObject(with: data) else {
+              let result = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) else {
             return (nil, "地点资料读取失败")
         }
         return (["data": result], nil)

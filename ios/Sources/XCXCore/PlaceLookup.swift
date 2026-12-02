@@ -60,6 +60,36 @@ enum PlaceLookup {
                            subtitle: [city, address].filter { !$0.isEmpty }.joined(separator: " · "))
     }
 
+    static func bestMatch(title: String, subtitle: String, city: String, candidates: [PlaceResult],
+                          knownCities: [String]) -> PlaceResult? {
+        func key(_ value: String) -> String {
+            value.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+                .replacing(/[\s\p{P}]+/, with: " ")
+                .replacingOccurrences(of: "(?<!\\p{Nd}) | (?!\\p{Nd})", with: "", options: .regularExpression)
+        }
+
+        let clue = fromAddress(name: title, fullAddress: subtitle, knownCities: knownCities)
+        let nameKey = key(title)
+        let cityKey = key(clue.city.isEmpty ? normalizeCity(city) : clue.city)
+        let specificAddress = key(String(clue.address.dropFirst(clue.district.count)))
+        let locationDetail = /\p{Nd}+(?:号|栋|幢|座|楼|层|室|单元|铺)|大道|街(?!道)|[路巷弄]|大厦|广场|商场|购物中心|写字楼|酒店|大学|\p{Han}{2,}城/
+        guard !nameKey.isEmpty, specificAddress.contains(locationDetail) else { return nil }
+
+        let addressKey = key(clue.address)
+        // Digits inside the literal already have matching neighbors. Guard either edge
+        // when it starts or ends with a digit so a number cannot match only in part.
+        let before = addressKey.contains(/^\p{Nd}/) ? "(?<!\\p{Nd})" : ""
+        let after = addressKey.contains(/\p{Nd}$/) ? "(?!\\p{Nd})" : ""
+        let addressPattern = before + NSRegularExpression.escapedPattern(for: addressKey) + after
+
+        let matches = candidates.filter {
+            key($0.name) == nameKey && !$0.address.isEmpty &&
+                (cityKey.isEmpty || key(normalizeCity($0.city)) == cityKey) &&
+                key($0.address).range(of: addressPattern, options: .regularExpression) != nil
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     static func parseShare(_ raw: String, knownCities: [String], fallbackCity: String = "") -> PlaceResult? {
         let nameLabel = /^(?:店名|名称|商户|商家|店铺|地点|舞房|(?i:POI))\s*[:：]\s*/
         let addressLabel = /^(?:详细)?(?:地址|位置)\s*[:：]\s*/

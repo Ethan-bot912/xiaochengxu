@@ -89,6 +89,29 @@ function unwrapBridgeResult(name: string, body: unknown): unknown {
 }
 
 type PlaceContext = { city: string; knownCities: string[] };
+type SearchRegion = { city: string; lat?: number; lng?: number };
+export type LocationContext = { city: string; lat?: number; lng?: number; nearby: PlaceResult[] };
+export type PlaceSuggestion = { id: string; title: string; subtitle: string };
+
+async function placeAction<Result>(action: string, args: object, offline: Result): Promise<Result> {
+  const bridge = getXcxHandler();
+  if (!bridge) return offline;
+  const result = await bridge.postMessage({ action, args });
+  return unwrapBridgeResult(action, result) as Result;
+}
+
+export function getLocationContext(requestPermission: boolean, kind?: "shop" | "dance", knownCities: string[] = []) {
+  return placeAction<LocationContext>("getLocationContext", { requestPermission, ...(kind ? { kind } : {}), knownCities }, { city: "", nearby: [] });
+}
+
+export function completePlaces(query: string, region: SearchRegion) {
+  return placeAction<PlaceSuggestion[]>("completePlaces", { query, ...region }, []);
+}
+
+export function resolvePlace(suggestion: PlaceSuggestion, context: SearchRegion & PlaceContext) {
+  const { id, title, subtitle } = suggestion;
+  return placeAction<PlaceResult | null>("resolvePlace", { completionId: id, title, subtitle, ...context }, null);
+}
 
 export type HapticStyle = "selection" | "light" | "medium" | "success" | "warning";
 
@@ -101,10 +124,7 @@ export function playNativeHaptic(style: HapticStyle) {
 }
 
 export async function searchNativePlaces(query: string, context: PlaceContext): Promise<PlaceResult[] | null> {
-  const bridge = getXcxHandler();
-  if (!bridge) return null;
-  const result = await bridge.postMessage({ action: "searchPlaces", args: { query, ...context } });
-  return unwrapBridgeResult("searchPlaces", result) as PlaceResult[];
+  return placeAction<PlaceResult[] | null>("searchPlaces", { query, ...context }, null);
 }
 
 export async function readPlaceClipboard(context: PlaceContext): Promise<{ text: string; place?: PlaceResult }> {

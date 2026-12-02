@@ -41,6 +41,32 @@ final class PlaceLookupTests: XCTestCase {
         XCTAssertNil(PlaceLookup.parseShare("快来看 https://surl.amap.com/example", knownCities: cities))
     }
 
+    func testBestMatchUsesStreetAndCityToPickTheRightBranch() {
+        let wrongStreet = PlaceLookup.fromAddress(name: "橙子咖啡(中心店)", fullAddress: "深圳市南山区橙子路18号", knownCities: cities)
+        let wrongCity = PlaceLookup.fromAddress(name: "橙子咖啡(中心店)", fullAddress: "杭州市西湖区文心五路33号", knownCities: cities)
+        let correct = PlaceLookup.fromAddress(name: "橙子咖啡(中心店)", fullAddress: "深圳市南山区文心五路33号海岸城二楼", knownCities: cities)
+        let candidates = [wrongStreet, wrongCity, correct]
+
+        XCTAssertEqual(PlaceLookup.bestMatch(title: "橙子咖啡（中心店）", subtitle: "文心五路33号",
+                                             city: "深圳市", candidates: candidates, knownCities: cities), correct)
+        XCTAssertEqual(PlaceLookup.bestMatch(title: "橙子咖啡（中心店）", subtitle: "杭州市 西湖区文心五路33号",
+                                             city: "深圳", candidates: candidates, knownCities: cities), wrongCity)
+    }
+
+    func testBestMatchRejectsWrongAndAmbiguousResults() {
+        let wrongName = PlaceLookup.fromAddress(name: "海岸茶铺", fullAddress: "深圳市南山区文心五路33号", knownCities: cities)
+        let wrongStreet = PlaceLookup.fromAddress(name: "橙子咖啡", fullAddress: "深圳市南山区文心五路133号", knownCities: cities)
+        let wrongCity = PlaceLookup.fromAddress(name: "橙子咖啡", fullAddress: "杭州市西湖区文心五路33号", knownCities: cities)
+        XCTAssertNil(PlaceLookup.bestMatch(title: "橙子咖啡", subtitle: "文心五路33号", city: "深圳",
+                                           candidates: [wrongName, wrongStreet, wrongCity], knownCities: cities))
+        XCTAssertNil(PlaceLookup.bestMatch(title: "橙子咖啡", subtitle: "", city: "",
+                                           candidates: [wrongStreet], knownCities: cities))
+
+        let anotherBranch = PlaceLookup.fromAddress(name: "橙子咖啡", fullAddress: "深圳市南山区橙子路18号", knownCities: cities)
+        XCTAssertNil(PlaceLookup.bestMatch(title: "橙子咖啡", subtitle: "深圳市", city: "",
+                                           candidates: [wrongStreet, anotherBranch], knownCities: cities))
+    }
+
     func testMapLabelsMatchAdministrativeNames() {
         XCTAssertEqual(PlaceLookup.normalizeCity("兴安盟"), "兴安盟")
         XCTAssertEqual(PlaceLookup.normalizeCity("博尔塔拉蒙古自治州"), "博州")
@@ -52,5 +78,29 @@ final class PlaceLookupTests: XCTestCase {
         let result = PlaceLookup.fromAddress(name: "山里小吃", fullAddress: "湖北省神农架林区松柏镇1号", knownCities: cities)
         XCTAssertEqual(result.city, "神农架")
         XCTAssertEqual(result.address, "松柏镇1号")
+    }
+
+    func testBestMatchRejectsCityDistrictAndPartialHouseNumberForASingleCandidate() {
+        let branch = PlaceLookup.fromAddress(name: "橙子咖啡", fullAddress: "深圳市南山区橙子路18号",
+                                             knownCities: cities)
+        for subtitle in ["深圳市", "深圳市南山区", "南山区", "8号", "８号"] {
+            XCTAssertNil(PlaceLookup.bestMatch(title: branch.name, subtitle: subtitle, city: "深圳",
+                                               candidates: [branch], knownCities: cities), subtitle)
+        }
+        XCTAssertEqual(PlaceLookup.bestMatch(title: branch.name, subtitle: "１８号", city: "深圳",
+                                             candidates: [branch], knownCities: cities), branch)
+    }
+
+    func testBestMatchAcceptsALandmarkAndChecksTrailingDigitBoundary() {
+        let branch = PlaceLookup.fromAddress(name: "橙子咖啡", fullAddress: "深圳市南山区海岸广场80号",
+                                             knownCities: cities)
+        XCTAssertEqual(PlaceLookup.bestMatch(title: branch.name, subtitle: "南山区海岸广场", city: "深圳",
+                                             candidates: [branch], knownCities: cities), branch)
+        XCTAssertNil(PlaceLookup.bestMatch(title: branch.name, subtitle: "海岸广场8", city: "深圳",
+                                           candidates: [branch], knownCities: cities))
+        let anotherBranch = PlaceLookup.fromAddress(name: branch.name, fullAddress: "深圳市南山区海岸广场80号2层",
+                                                    knownCities: cities)
+        XCTAssertNil(PlaceLookup.bestMatch(title: branch.name, subtitle: "南山区海岸广场80号", city: "深圳",
+                                           candidates: [branch, anotherBranch], knownCities: cities))
     }
 }
