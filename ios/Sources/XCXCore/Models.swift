@@ -187,6 +187,18 @@ public struct AddWishResponse: Codable, Equatable { public let id: Int }
 
 public struct DeleteWishRequest: Codable { public let id: Int; public init(id: Int) { self.id = id } }
 
+public struct UpdateWishRequest: Codable {
+    public let id: Int
+    public let name: String
+    public let city: String?
+    public let prov: String?
+    public let address: String?
+    public let note: String?
+    public init(id: Int, name: String, city: String? = nil, prov: String? = nil, address: String? = nil, note: String? = nil) {
+        self.id = id; self.name = name; self.city = city; self.prov = prov; self.address = address; self.note = note
+    }
+}
+
 public struct CollectCardRequest: Codable {
     public let faceIndex: Int
     public let name: String
@@ -220,6 +232,22 @@ public struct AddDanceResponse: Codable, Equatable { public let id: Int }
 
 public struct DeleteDanceRequest: Codable { public let id: Int; public init(id: Int) { self.id = id } }
 
+public struct UpdateDanceRequest: Codable {
+    public let id: Int
+    public let date: String
+    public let minutes: Int
+    public let studio: String?
+    public let city: String?
+    public let address: String?
+    public let style: String?
+    public let timeText: String?
+    public let note: String?
+    public init(id: Int, date: String, minutes: Int, studio: String? = nil, city: String? = nil, address: String? = nil, style: String? = nil, timeText: String? = nil, note: String? = nil) {
+        self.id = id; self.date = date; self.minutes = minutes; self.studio = studio; self.city = city
+        self.address = address; self.style = style; self.timeText = timeText; self.note = note
+    }
+}
+
 public struct AddMoodRequest: Codable {
     public let date: String
     public let word: String
@@ -232,6 +260,16 @@ public struct AddMoodResponse: Codable, Equatable {
 }
 
 public struct DeleteMoodRequest: Codable { public let id: Int; public init(id: Int) { self.id = id } }
+
+public struct UpdateMoodRequest: Codable {
+    public let id: Int
+    public let date: String
+    public let word: String
+    public let note: String?
+    public init(id: Int, date: String, word: String, note: String? = nil) {
+        self.id = id; self.date = date; self.word = word; self.note = note
+    }
+}
 
 public struct AddCustomProvRequest: Codable {
     public let key: String
@@ -259,4 +297,39 @@ public struct DrawTodayCardResponse: Codable, Equatable {
     public let name: String
     public let moodWord: String
     public let alreadyDrawn: Bool
+}
+
+// MARK: - Backup
+
+/// Everything restore needs to know about a backup archive before actually
+/// touching the database -- returned by `Store.inspectBackupData` and shown
+/// to the user for confirmation before `restoreBackupData` runs.
+public struct BackupInspection: Codable, Equatable {
+    public let shopCount: Int
+    public let wishCount: Int
+    public let cardCount: Int
+    public let danceCount: Int
+    public let moodCount: Int
+    public let customProvCount: Int
+    public let todayDrawCount: Int
+    public let blobCount: Int
+    public let totalBytes: Int64
+    public let exportedAtMs: Int64
+
+    public var totalRecords: Int {
+        shopCount + wishCount + cardCount + danceCount + moodCount + customProvCount + todayDrawCount
+    }
+}
+
+public struct RestoreResult: Codable, Equatable {
+    public let ok: Bool
+    public let totalRecords: Int
+}
+
+public struct BackupMetaStats: Codable, Equatable {
+    public let totalRecords: Int
+    public let totalBlobBytes: Int64
+    public let lastBackupAtMs: Int64?
+    public let lastBackupRecords: Int
+    public let lastBackupBytes: Int64
 }

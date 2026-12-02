@@ -12,11 +12,25 @@ final class XCXMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
     private let dispatcher: ActionDispatcher
     @MainActor private var hapticPlayers: [HapticStyle: () -> Void] = [:]
     @MainActor private lazy var places = XCXPlaces()
+    @MainActor private lazy var safety = XCXSafety(store: XCXAppEnvironment.shared.store)
+    /// The view controller to present share sheets / document pickers /
+    /// confirmation alerts on, for `exportBackupZip`/`importBackupZip`.
+    /// Weak: XCXWebViewController owns this handler (strongly, via its own
+    /// `messageHandler` property), so a strong back-reference here would be
+    /// a retain cycle.
+    @MainActor weak var presenter: UIViewController?
 
     init(dispatcher: ActionDispatcher) {
         self.dispatcher = dispatcher
     }
 
+    // @MainActor: every branch below either already runs on the main actor
+    // (the @MainActor helper methods) or touches XCXCore's single shared
+    // SQLite connection via `dispatcher.handle`. Database is not itself
+    // synchronized, so every access -- including the ones from this handler
+    // -- must be serialized onto the same actor as XCXSafety to avoid
+    // concurrent readers/writers on one sqlite3* handle.
+    @MainActor
     func userContentController(
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
@@ -31,6 +45,10 @@ final class XCXMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
             case "completePlaces": return await completePlaces(body["args"])
             case "resolvePlace": return await resolvePlace(body["args"])
             case "haptic": return haptic(body["args"], in: message.webView)
+            case "getSafetyStatus": return await getSafetyStatus()
+            case "setSafetyReminders": return await setSafetyReminders(body["args"])
+            case "exportBackupZip": return await exportBackupZip()
+            case "importBackupZip": return await importBackupZip()
             default: break
             }
         }
@@ -102,6 +120,49 @@ final class XCXMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
                 feedback.prepare()
                 feedback.notificationOccurred(style == .success ? .success : .warning)
             }
+        }
+    }
+
+    @MainActor
+    private func getSafetyStatus() async -> (Any?, String?) {
+        do {
+            return placeReply(try await safety.getSafetyStatus())
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func setSafetyReminders(_ args: Any?) async -> (Any?, String?) {
+        let args = args as? [String: Any] ?? [:]
+        do {
+            let status = try await safety.setSafetyReminders(
+                signReminderOn: args["signReminderOn"] as? Bool,
+                backupReminderOn: args["backupReminderOn"] as? Bool
+            )
+            return placeReply(status)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func exportBackupZip() async -> (Any?, String?) {
+        guard let presenter else { return (nil, "无法展示分享面板") }
+        do {
+            return ((["data": try await safety.exportBackupZip(from: presenter)]) as [String: Any], nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    @MainActor
+    private func importBackupZip() async -> (Any?, String?) {
+        guard let presenter else { return (nil, "无法展示文件选择器") }
+        do {
+            return ((["data": try await safety.importBackupZip(from: presenter)]) as [String: Any], nil)
+        } catch {
+            return (nil, error.localizedDescription)
         }
     }
 

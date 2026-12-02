@@ -12,6 +12,11 @@ final class XCXAppEnvironment {
 
     let dispatcher: ActionDispatcher
     let blobs: FileBlobStore
+    /// Same `Store` instance `dispatcher` wraps internally -- exposed
+    /// separately so native-only features (XCXSafety's backup export/
+    /// import/status) can call Store methods that are not part of the
+    /// `{action, args}` JSON surface, without going through the dispatcher.
+    let store: Store
 
     private init() {
         let fm = FileManager.default
@@ -23,7 +28,9 @@ final class XCXAppEnvironment {
             try Migrations.migrate(db)
             let blobStore = try FileBlobStore(directory: support.appendingPathComponent("blobs", isDirectory: true))
             self.blobs = blobStore
-            self.dispatcher = ActionDispatcher(store: Store(db: db, blobs: blobStore))
+            let store = Store(db: db, blobs: blobStore)
+            self.store = store
+            self.dispatcher = ActionDispatcher(store: store)
         } catch {
             fatalError("无法初始化本地数据库/存储: \(error)")
         }

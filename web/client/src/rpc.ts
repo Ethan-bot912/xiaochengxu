@@ -185,3 +185,101 @@ export function createActionClient<T extends Record<string, ActionDefLike>>(
     },
   });
 }
+
+// ---- 安全中心（重签倒计时 / 备份） ----
+// NOTE: 字段语义按需求描述推断，未见原生端实现，等桥接对接时核对字段名/单位是否一致。
+
+export type SafetyStatus = {
+  signedAtMs: number;
+  signExpiresAtMs: number;
+  signDaysLeft: number;
+  signReminderOn: boolean;
+  lastBackupAtMs: number;
+  totalRecords: number;
+  newRecordsSinceBackup: number;
+  totalBlobBytes: number;
+  newBlobBytesSinceBackup: number;
+  backupReminderOn: boolean;
+  shouldRemindBackup: boolean;
+  backupRemindReason: string;
+  notifPermission: "unknown" | "granted" | "denied";
+};
+
+async function safetyAction<Result>(action: string, args: object, offline: Result): Promise<Result> {
+  const bridge = getXcxHandler();
+  if (!bridge) return offline;
+  const result = await bridge.postMessage({ action, args });
+  return unwrapBridgeResult(action, result) as Result;
+}
+
+// 非 WKWebView（桌面开发态）下的 mock：83 天前签名、90 天证书周期，模拟还剩约 7 天。
+function mockSafetyStatus(): SafetyStatus {
+  const now = Date.now();
+  const DAY = 1000 * 60 * 60 * 24;
+  const signedAtMs = now - DAY * 83;
+  const signExpiresAtMs = signedAtMs + DAY * 90;
+  return {
+    signedAtMs,
+    signExpiresAtMs,
+    signDaysLeft: Math.max(0, Math.round((signExpiresAtMs - now) / DAY)),
+    signReminderOn: true,
+    lastBackupAtMs: now - DAY * 3,
+    totalRecords: 128,
+    newRecordsSinceBackup: 12,
+    totalBlobBytes: 45 * 1024 * 1024,
+    newBlobBytesSinceBackup: 3 * 1024 * 1024,
+    backupReminderOn: true,
+    shouldRemindBackup: true,
+    backupRemindReason: "距上次备份已超过 3 天，建议备份",
+    notifPermission: "unknown",
+  };
+}
+
+export function getSafetyStatus() {
+  return safetyAction<SafetyStatus>("getSafetyStatus", {}, mockSafetyStatus());
+}
+
+export function setSafetyReminders(args: { signReminderOn?: boolean; backupReminderOn?: boolean }) {
+  return safetyAction<SafetyStatus>("setSafetyReminders", args, {
+    ...mockSafetyStatus(),
+    ...args,
+  });
+}
+
+export type ExportBackupResult = {
+  exported: boolean;
+  cancelled?: boolean;
+  status: SafetyStatus;
+  error?: string;
+};
+
+export function exportBackupZip() {
+  return safetyAction<ExportBackupResult>("exportBackupZip", {}, {
+    exported: false,
+    error: "仅 App 内可用",
+    status: mockSafetyStatus(),
+  });
+}
+
+export type ImportBackupResult = {
+  imported: boolean;
+  cancelled?: boolean;
+  summary?: {
+    shops: number;
+    wishlist: number;
+    cards: number;
+    dances: number;
+    moods: number;
+    photos: number;
+  };
+  status: SafetyStatus;
+  error?: string;
+};
+
+export function importBackupZip(args: { path?: string } = {}) {
+  return safetyAction<ImportBackupResult>("importBackupZip", args, {
+    imported: false,
+    error: "仅 App 内可用",
+    status: mockSafetyStatus(),
+  });
+}

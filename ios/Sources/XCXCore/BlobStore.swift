@@ -5,6 +5,11 @@ public protocol BlobStore {
     func read(_ key: String) throws -> (data: Data, contentType: String)?
     func delete(_ key: String) throws
     func exists(_ key: String) -> Bool
+    /// Writes `data` under the EXACT `key` given (no new key generated).
+    /// Used only by backup restore, where the key must match the one
+    /// recorded in the restored row (`shops.photo_key`) so references stay
+    /// valid after the swap.
+    func putRaw(_ data: Data, key: String) throws
 }
 
 /// Local file-backed blob store -- the iOS equivalent of the standalone server's
@@ -54,5 +59,13 @@ public final class FileBlobStore: BlobStore {
 
     public func exists(_ key: String) -> Bool {
         FileManager.default.fileExists(atPath: dir.appendingPathComponent(key).path)
+    }
+
+    public func putRaw(_ data: Data, key: String) throws {
+        guard !key.isEmpty, key != ".", !key.contains("/"), !key.contains("..") else {
+            throw XCXError.invalidArgs("非法的 blob key: \(key)")
+        }
+        let url = dir.appendingPathComponent(key)
+        try data.write(to: url, options: .atomic)
     }
 }

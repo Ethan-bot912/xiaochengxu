@@ -1731,4 +1731,156 @@ body {
   .draw-flip-inner, .viewer-inner, .tl-more, .prov-area, .sheet-form-body, .sheet-city-layer { transition: none !important; }
 }
 
+/* ---------- 守护（安全中心）入口 + 提醒横幅 ---------- */
+.top-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.guard-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #ecdcc0;
+  border-radius: 999px;
+  background: var(--card-paper);
+  color: #7e6b58;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.guard-btn:active { background: #f8ebd8; }
+.guard-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--orange, #e8822f);
+  border: 1.5px solid var(--paper);
+}
+.safety-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #f0c3b4;
+  border-radius: 14px;
+  background: #fbe5dc;
+  color: #8a4330;
+  font-size: 12.5px;
+}
+.safety-banner-text { flex: 1; line-height: 1.4; }
+.safety-banner-go {
+  flex: none;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #f0c3b4;
+  color: #a6372d;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.safety-banner-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: transparent;
+  color: #8a4330;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+/* ---------- 安全中心弹窗 ---------- */
+.safety-sheet-body { padding-bottom: 28px; }
+.safety-sheet-body > h2 { margin: 6px 0 14px; }
+.safety-block {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid #ecdcc0;
+  border-radius: 15px 12px 14px 12px;
+  background: var(--card-paper);
+}
+.safety-block h3 { margin: 0 0 6px; font-size: 17px; }
+.safety-warn {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fbe5dc;
+  border: 1px solid #f0c3b4;
+  color: #a6372d;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.safety-hint-dim {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+.safety-backup-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.safety-action-btn {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid #dbc5a2;
+  background: var(--paper);
+  color: var(--orange-deep, #944d2f);
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+.safety-action-btn:active { background: #f3ead8; }
+.safety-action-btn:disabled { opacity: 0.55; cursor: default; }
+.safety-reminders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.safety-reminders .haptic-switch { align-self: flex-start; }
+
+/* ---------- 编辑铅笔按钮 ---------- */
+.row-icon-btn.edit-act { color: #7e6b58; }
+.row-icon-btn.edit-act:active { background: #f8ebd8; }
+
+/* ---------- 时间线心情条（可放编辑/删除按钮的非 button 外层） ---------- */
+.tl-card-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.tl-card-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-align: start;
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.tl-card-actions {
+  flex: none;
+  align-items: center;
+}
+
 

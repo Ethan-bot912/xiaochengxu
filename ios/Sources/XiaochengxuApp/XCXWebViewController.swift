@@ -7,6 +7,10 @@ import WebKit
 /// no white/black flash at the safe-area edges while the page loads.
 final class XCXWebViewController: UIViewController, WKUIDelegate {
     private var webView: WKWebView!
+    // Strongly held so it outlives the configuration closure that wires it
+    // up; XCXMessageHandler itself only holds a WEAK back-reference to this
+    // controller (see `presenter`) so there is no retain cycle.
+    private var messageHandler: XCXMessageHandler!
 
     private static let backgroundColor = UIColor(red: 0xFA / 255.0, green: 0xF5 / 255.0, blue: 0xE7 / 255.0, alpha: 1)
 
@@ -17,6 +21,8 @@ final class XCXWebViewController: UIViewController, WKUIDelegate {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(XCXSchemeHandler(), forURLScheme: "xcx")
         let messageHandler = XCXMessageHandler(dispatcher: XCXAppEnvironment.shared.dispatcher)
+        self.messageHandler = messageHandler
+        messageHandler.presenter = self
         config.userContentController.addScriptMessageHandler(messageHandler, contentWorld: .page, name: "xcx")
 
         let webView = WKWebView(frame: .zero, configuration: config)

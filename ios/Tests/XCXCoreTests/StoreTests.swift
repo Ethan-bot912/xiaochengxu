@@ -123,6 +123,196 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(state.moods.isEmpty)
     }
 
+    // MARK: - Update actions
+
+    func testUpdateWishChangesFieldsAndRejectsMissingId() throws {
+        let wish = try store.addWish(AddWishRequest(name: "老店", city: "广州", prov: "广东", note: "旧备注"))
+        _ = try store.updateWish(UpdateWishRequest(id: wish.id, name: "新店名", city: "深圳", note: "新备注"))
+        let state = try store.getState(today: "2026-11-30")
+        let updated = try XCTUnwrap(state.wishlist.first { $0.id == wish.id })
+        XCTAssertEqual(updated.name, "新店名")
+        XCTAssertEqual(updated.city, "深圳")
+        XCTAssertEqual(updated.prov, "广东", "未传 prov 应保持原值")
+        XCTAssertEqual(updated.note, "新备注")
+
+        XCTAssertThrowsError(try store.updateWish(UpdateWishRequest(id: wish.id + 999, name: "不存在"))) { error in
+            XCTAssertEqual(error as? XCXError, .notFound("想吃清单记录不存在: \(wish.id + 999)"))
+        }
+    }
+
+    func testUpdateDanceValidatesMinutesDateAndPartialFields() throws {
+        let dance = try store.addDance(AddDanceRequest(date: "2026-11-28", minutes: 60, studio: "旧舞房", style: "Jazz"), today: "2026-11-30")
+        _ = try store.updateDance(UpdateDanceRequest(id: dance.id, date: "2026-11-29", minutes: 90, studio: "新舞房"), today: "2026-11-30")
+        var state = try store.getState(today: "2026-11-30")
+        var updated = try XCTUnwrap(state.dances.first { $0.id == dance.id })
+        XCTAssertEqual(updated.date, "2026-11-29")
+        XCTAssertEqual(updated.minutes, 90)
+        XCTAssertEqual(updated.studio, "新舞房")
+        XCTAssertEqual(updated.style, "Jazz", "未传 style 应保持原值")
+
+        XCTAssertThrowsError(try store.updateDance(UpdateDanceRequest(id: dance.id, date: "2026-11-29", minutes: 0), today: "2026-11-30")) { error in
+            XCTAssertEqual(error as? XCXError, .invalidArgs("跳舞时长应在 1~600 分钟之间"))
+        }
+        XCTAssertThrowsError(try store.updateDance(UpdateDanceRequest(id: dance.id, date: "2026-12-01", minutes: 60), today: "2026-11-30")) { error in
+            XCTAssertEqual(error as? XCXError, .futureDate)
+        }
+        state = try store.getState(today: "2026-11-30")
+        updated = try XCTUnwrap(state.dances.first { $0.id == dance.id })
+        XCTAssertEqual(updated.date, "2026-11-29", "校验失败不应改动已保存的记录")
+    }
+
+    func testUpdateMoodChangesWordAndRejectsFutureDate() throws {
+        let mood = try store.addMood(AddMoodRequest(date: "2026-11-29", word: "平静", note: "旧"), today: "2026-11-30")
+        _ = try store.updateMood(UpdateMoodRequest(id: mood.id, date: "2026-11-30", word: "开心"), today: "2026-11-30")
+        let state = try store.getState(today: "2026-11-30")
+        let updated = try XCTUnwrap(state.moods.first { $0.id == mood.id })
+        XCTAssertEqual(updated.word, "开心")
+        XCTAssertEqual(updated.date, "2026-11-30")
+        XCTAssertEqual(updated.note, "旧", "未传 note 应保持原值")
+
+        XCTAssertThrowsError(try store.updateMood(UpdateMoodRequest(id: mood.id, date: "2026-12-01", word: "开心"), today: "2026-11-30")) { error in
+            XCTAssertEqual(error as? XCXError, .futureDate)
+        }
+    }
+
+    // MARK: - Backup export / inspect / restore
+
+    func testExportBackupRoundTripsThroughInspectAndRestore() throws {
+        let shop = try store.addShop(AddShopRequest(name: "橙子店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29",
+                                                      photoBase64: Data("fake-photo-bytes".utf8).base64EncodedString(), photoType: "image/jpeg"), today: "2026-11-30")
+        _ = try store.addMood(AddMoodRequest(date: "2026-11-29", word: "开心"), today: "2026-11-30")
+        _ = try store.addWish(AddWishRequest(name: "想吃的店", city: "深圳"))
+
+        let exported = try store.exportBackupZipData(nowMs: 1_000)
+        let inspection = try store.inspectBackupZipData(exported)
+        XCTAssertEqual(inspection.shopCount, 1)
+        XCTAssertEqual(inspection.wishCount, 1)
+        XCTAssertEqual(inspection.moodCount, 1)
+        XCTAssertEqual(inspection.blobCount, 1)
+        XCTAssertGreaterThan(inspection.totalBytes, 0)
+
+        // Mutate the live DB so restore has something to actually replace.
+        _ = try store.deleteWish(DeleteWishRequest(id: try XCTUnwrap(store.getState(today: "2026-11-30").wishlist.first?.id)))
+        _ = try store.addShop(AddShopRequest(name: "会被清掉的店", prov: "湖南", city: "长沙", cat: "other", stars: 3, date: "2026-11-29"), today: "2026-11-30")
+
+        let result = try store.restoreBackupZipData(exported, nowMs: 2_000)
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.totalRecords, inspection.totalRecords)
+
+        let state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.count, 1)
+        XCTAssertEqual(state.shops.first?.id, shop.id)
+        XCTAssertEqual(state.shops.first?.name, "橙子店")
+        XCTAssertNotNil(state.shops.first?.photoUrl)
+        XCTAssertEqual(state.wishlist.count, 1)
+        XCTAssertEqual(state.wishlist.first?.name, "想吃的店")
+
+        let stats = try store.getBackupMetaStats()
+        XCTAssertEqual(stats.lastBackupAtMs, 2_000)
+        XCTAssertEqual(stats.totalRecords, inspection.totalRecords)
+        XCTAssertGreaterThan(stats.totalBlobBytes, 0)
+    }
+
+    func testRestoreBackupPreservesOverwrittenPhotoBytesOnRollback() throws {
+        let originalBytes = Data("original-photo-bytes".utf8)
+        let shop = try store.addShop(AddShopRequest(name: "老照片店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29",
+                                                      photoBase64: originalBytes.base64EncodedString(), photoType: "image/jpeg"), today: "2026-11-30")
+
+        // Discover the real photo_key Store assigned by decoding our own
+        // export -- avoids depending on any Store-private type from this test.
+        let goodExport = try store.exportBackupZipData(nowMs: 1_000)
+        let goodEntries = try BackupArchive.read(goodExport)
+        let goodBackupJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(goodEntries["backup.json"])) as? [String: Any])
+        let goodShops = try XCTUnwrap(goodBackupJSON["shops"] as? [[String: Any]])
+        let photoKey = try XCTUnwrap(goodShops.first { ($0["id"] as? Int) == shop.id }?["photoKey"] as? String)
+
+        // Craft a backup that (a) reuses that SAME photo key with DIFFERENT
+        // photo bytes, and (b) has two shop rows sharing one id, so the
+        // transactional table rebuild fails on the second INSERT. The blob
+        // write for the shared key happens before that failure, so this
+        // exercises the "key already existed before restore" rollback path
+        // -- the old photo bytes must survive untouched, not be deleted.
+        let overwriteBytes = Data("overwritten-photo-bytes".utf8)
+        func maliciousShopDict(id: Int) -> [String: Any] {
+            [
+                "id": id, "name": "冒牌店", "prov": "广东", "city": "广州", "address": "",
+                "cat": "other", "stars": 3, "date": "2026-11-29", "note": "",
+                "photoKey": photoKey, "isSeed": false, "createdAt": Int64(0),
+            ]
+        }
+        let backupDict: [String: Any] = [
+            "shops": [maliciousShopDict(id: shop.id), maliciousShopDict(id: shop.id)],
+            "wishlist": [], "cards": [], "dances": [], "moods": [], "customProvs": [], "todayDraws": [],
+        ]
+        let manifestDict: [String: Any] = [
+            "version": 1, "exportedAtMs": Int64(3_000), "shopCount": 2, "wishCount": 0, "cardCount": 0,
+            "danceCount": 0, "moodCount": 0, "customProvCount": 0, "todayDrawCount": 0,
+        ]
+        let malicious = BackupArchive.build([
+            BackupArchive.Entry(name: "manifest.json", data: try JSONSerialization.data(withJSONObject: manifestDict)),
+            BackupArchive.Entry(name: "backup.json", data: try JSONSerialization.data(withJSONObject: backupDict)),
+            BackupArchive.Entry(name: "blobs/\(photoKey)", data: overwriteBytes),
+        ])
+
+        XCTAssertThrowsError(try store.restoreBackupZipData(malicious, nowMs: 4_000))
+
+        // The old photo bytes must still be there untouched: not deleted
+        // (it wasn't a newly-created key) and not left as the attacker's
+        // overwritten bytes (rolled back to the snapshot taken before write).
+        let afterExport = try store.exportBackupZipData(nowMs: 5_000)
+        let afterEntries = try BackupArchive.read(afterExport)
+        let afterPhotoData = try XCTUnwrap(afterEntries["blobs/\(photoKey)"])
+        XCTAssertEqual(afterPhotoData, originalBytes)
+
+        let state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.count, 1, "失败的恢复不应改动现有店铺数据")
+        XCTAssertEqual(state.shops.first?.id, shop.id)
+    }
+
+    func testRestoreResetsAutoincrementSequenceSoNewRecordsDoNotCollide() throws {
+        let shop = try store.addShop(AddShopRequest(name: "旧店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29"), today: "2026-11-30")
+        let dance = try store.addDance(AddDanceRequest(date: "2026-11-29", minutes: 30), today: "2026-11-30")
+
+        let exported = try store.exportBackupZipData(nowMs: 1_000)
+        _ = try store.restoreBackupZipData(exported, nowMs: 2_000)
+
+        let newShop = try store.addShop(AddShopRequest(name: "新店", prov: "广东", city: "广州", cat: "other", stars: 5, date: "2026-11-29"), today: "2026-11-30")
+        let newDance = try store.addDance(AddDanceRequest(date: "2026-11-29", minutes: 45), today: "2026-11-30")
+
+        XCTAssertGreaterThan(newShop.id, shop.id, "恢复后新增店铺应拿到比备份里最大 id 更大的递增 id")
+        XCTAssertGreaterThan(newDance.id, dance.id, "恢复后新增跳舞记录应拿到比备份里最大 id 更大的递增 id")
+
+        let state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.count, 2)
+        XCTAssertEqual(state.dances.count, 2)
+    }
+
+    func testRestoreBackupRejectsCorruptedArchiveAndLeavesDatabaseUntouched() throws {
+        _ = try store.addShop(AddShopRequest(name: "保留的店", prov: "广东", city: "广州", cat: "other", stars: 5, date: "2026-11-29"), today: "2026-11-30")
+        let exported = try store.exportBackupZipData(nowMs: 1_000)
+
+        var corrupted = exported
+        // Flip a byte inside the first entry's DATA region, not its local
+        // header/filename: the local header (30 bytes) + "manifest.json"
+        // (13 bytes) ends at offset 43, so byte 60 is safely inside the
+        // manifest.json JSON payload. (Entry lookups key off the CENTRAL
+        // directory's filename, so corrupting only the local header's name
+        // copy -- as an earlier, now-fixed version of this test did at
+        // offset 40 -- goes undetected: CRC32 still matches because the
+        // actual bytes checked are the data bytes, not the name bytes.)
+        let flipIndex = corrupted.index(corrupted.startIndex, offsetBy: 60)
+        corrupted[flipIndex] ^= 0xFF
+
+        XCTAssertThrowsError(try store.inspectBackupZipData(corrupted))
+        XCTAssertThrowsError(try store.restoreBackupZipData(corrupted, nowMs: 2_000))
+
+        let state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.count, 1, "损坏的备份不应改动现有数据")
+        XCTAssertEqual(state.shops.first?.name, "保留的店")
+        let stats = try store.getBackupMetaStats()
+        XCTAssertNil(stats.lastBackupAtMs, "损坏的恢复不应记录备份成功")
+    }
+
     func testBridgeRepliesMatchClientFields() throws {
         let shop = try rpcData("addShop", args: [
             "name": "橙子店", "prov": "广东", "city": "广州", "cat": "other",

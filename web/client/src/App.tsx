@@ -9,7 +9,8 @@ import { useLayerFocus } from "./useLayerFocus";
 import { ZoomableMap } from "./ZoomableMap";
 import { LitRouteCard } from "./LitRouteCard";
 import { normalizeCity as normCity } from "./places";
-import { playNativeHaptic, type HapticStyle } from "./rpc";
+import { playNativeHaptic, type HapticStyle, getSafetyStatus, type SafetyStatus } from "./rpc";
+import { SafetySheet } from "./SafetySheet";
 import {
   CARD_POOL,
   CARD_TAGS,
@@ -94,9 +95,9 @@ function scrollToPageTop() {
 type Tab = "home" | "map" | "timeline" | "dance";
 type Sheet =
   | { kind: "shop"; title: string; hint: string; wish?: Wish; name?: string; city?: string; prov?: string; note?: string; editShop?: Shop }
-  | { kind: "wish" }
-  | { kind: "dance" }
-  | { kind: "mood" };
+  | { kind: "wish"; editWish?: Wish }
+  | { kind: "dance"; editDance?: Dance }
+  | { kind: "mood"; editMood?: Mood };
 
 // ---------- 日期工具（本地日期字符串 YYYY-MM-DD） ----------
 function p2(n: number) {
@@ -365,7 +366,26 @@ function HeatScale() {
 }
 
 /** 舞蹈记录条（原版 .dance-rec）：日期时间加粗，时长舞种在副行，长地址默认折叠 */
-function DanceRecLine({ d, seedTag, onDelete }: { d: Dance; seedTag?: boolean; onDelete?: () => void }) {
+function EditAct({ label, onEdit }: { label: string; onEdit: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      className="row-icon-btn edit-act"
+      onClick={(e) => {
+        e.stopPropagation();
+        onEdit();
+      }}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M16.5 4.5 19 7l-9.5 9.5L6 17l.5-3.5z" />
+        <path d="M5 20h14" />
+      </svg>
+    </button>
+  );
+}
+
+function DanceRecLine({ d, seedTag, onDelete, onEdit }: { d: Dance; seedTag?: boolean; onDelete?: () => void; onEdit?: () => void }) {
   const dt = parseIso(d.date);
   const [expanded, setExpanded] = useState(false);
   const detail = [d.address, d.note].filter(Boolean).join(" · ");
@@ -381,6 +401,7 @@ function DanceRecLine({ d, seedTag, onDelete }: { d: Dance; seedTag?: boolean; o
         </div>
         <div className="row-actions">
           <MapPin query={d.studio} city={d.city} address={d.address} />
+          {onEdit ? <EditAct label="编辑这条跳舞记录" onEdit={onEdit} /> : null}
           {onDelete ? <DeleteAct label="删除这条跳舞记录" onDelete={onDelete} /> : null}
         </div>
       </div>
@@ -491,7 +512,10 @@ export function App() {
   const [mapPlace, setMapPlace] = useState<MapPlace | null>(null);
   const [toast, setToast] = useState<{ message: string; fallback?: MapRequest } | null>(null);
   const [celebrate, setCelebrate] = useState<string | null>(null);
-  const modalOpen = Boolean(sheet || viewerCard || mapPlace || celebrate);
+  const [safetyOpen, setSafetyOpen] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const safetyStatus = useQuery({ queryKey: ["safetyStatus"], queryFn: getSafetyStatus });
+  const modalOpen = Boolean(sheet || viewerCard || mapPlace || celebrate || safetyOpen);
   const backgroundFocus = useRef<HTMLElement | null>(null);
   const wasModalOpen = useRef(false);
   const rememberBackgroundFocus = (event: FocusEvent<HTMLElement>) => {
@@ -626,6 +650,8 @@ export function App() {
             openSheet={openSheet}
             openCard={setViewerCard}
             showToast={showToast}
+            safetyStatus={safetyStatus.data}
+            openSafety={() => setSafetyOpen(true)}
             goMap={(prov, city) => {
               setMapProv(prov);
               setMapCity(city ?? "全部");
@@ -633,6 +659,8 @@ export function App() {
             }}
             goDance={() => goTab("dance")}
             boxOpenSignal={boxOpenSignal}
+            bannerDismissed={bannerDismissed}
+            setBannerDismissed={setBannerDismissed}
           />
         ) : tab === "map" ? (
           <MapView
@@ -663,6 +691,8 @@ export function App() {
               setBoxOpenSignal((n) => n + 1);
               setViewerCard(card);
             }}
+            openSheet={openSheet}
+            showToast={showToast}
           />
         ) : (
           <DanceView
@@ -712,11 +742,11 @@ export function App() {
                 showCelebrate={showCelebrate}
               />
             ) : sheet.kind === "wish" ? (
-              <WishForm onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
+              <WishForm editWish={sheet.editWish} onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
             ) : sheet.kind === "dance" ? (
-              <DanceForm onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
+              <DanceForm editDance={sheet.editDance} onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
             ) : (
-              <MoodForm onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
+              <MoodForm editMood={sheet.editMood} onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
             )}
           </FormSheet>
         </>
@@ -740,6 +770,16 @@ export function App() {
         <PlaceLookupSheet place={mapPlace} close={() => setMapPlace(null)} open={(request) => void openMap(request)} />
       ) : null}
       {celebrate ? <MilestoneCelebration message={celebrate} close={dismissCelebrate} /> : null}
+      {safetyOpen ? (
+        <>
+          <div className="scrim" onClick={() => setSafetyOpen(false)} aria-hidden="true" />
+          <SafetySheet
+            close={() => setSafetyOpen(false)}
+            covered={Boolean(viewerCard || mapPlace || celebrate)}
+            showToast={showToast}
+          />
+        </>
+      ) : null}
     </MapPlaceContext.Provider>
     </HapticContext.Provider>
   );
@@ -753,9 +793,13 @@ function HomeView({
   openSheet,
   openCard,
   showToast,
+  safetyStatus,
+  openSafety,
   goMap,
   goDance,
   boxOpenSignal,
+  bannerDismissed,
+  setBannerDismissed,
 }: {
   data: State;
   haptics: boolean;
@@ -763,9 +807,13 @@ function HomeView({
   openSheet: (s: Sheet) => void;
   openCard: (c: Card) => void;
   showToast: (m: string) => void;
+  safetyStatus?: SafetyStatus;
+  openSafety: () => void;
   goMap: (prov: string, city?: string) => void;
   goDance: () => void;
   boxOpenSignal: number;
+  bannerDismissed: boolean;
+  setBannerDismissed: (v: boolean) => void;
 }) {
   const haptic = useContext(HapticContext);
   const queryClient = useQueryClient();
@@ -990,21 +1038,53 @@ function HomeView({
     setDrawFlipped((v) => !v);
   };
 
+  const needsAttention = Boolean(
+    safetyStatus && (safetyStatus.signDaysLeft <= 2 || safetyStatus.shouldRemindBackup),
+  );
+  const showBanner = needsAttention && !bannerDismissed;
+
   return (
     <div className="home-view">
       {/* 顶部 */}
       <header className="top">
         <div className="top-meta">
           <div className="date">{headerDateText(now)}</div>
-          <button className="haptic-switch" type="button" role="switch" aria-label="触感反馈" aria-checked={haptics} onClick={toggleHaptics}>
-            <span aria-hidden="true" className="haptic-switch-dot" />触感 <span aria-hidden="true">{haptics ? "开" : "关"}</span>
-          </button>
+          <div className="top-meta-actions">
+            <button
+              className="guard-btn"
+              type="button"
+              aria-label={needsAttention ? "守护（有提醒）" : "守护"}
+              onClick={openSafety}
+            >
+              守护
+              {needsAttention ? <span className="guard-dot" aria-hidden="true" /> : null}
+            </button>
+            <button className="haptic-switch" type="button" role="switch" aria-label="触感反馈" aria-checked={haptics} onClick={toggleHaptics}>
+              <span aria-hidden="true" className="haptic-switch-dot" />触感 <span aria-hidden="true">{haptics ? "开" : "关"}</span>
+            </button>
+          </div>
         </div>
         <h1 className="site-name hand">果小橙</h1>
         <p className="greeting hand">{greeting(now)}</p>
         <img className="sun-doodle blend" src={sunImg} alt="" />
         <img className="hero-girl blend" src={heroGirl} alt="抱着大橙子的小姐姐" />
       </header>
+
+      {showBanner ? (
+        <div className="safety-banner" role="status">
+          <span className="safety-banner-text">
+            {safetyStatus!.signDaysLeft <= 2
+              ? `签名剩 ${Math.max(0, safetyStatus!.signDaysLeft)} 天，请 Xcode 覆盖安装`
+              : safetyStatus!.backupRemindReason || "建议备份一下啦"}
+          </span>
+          <button type="button" className="safety-banner-go" onClick={openSafety}>
+            去看看
+          </button>
+          <button type="button" className="safety-banner-close" aria-label="收起提醒" onClick={() => setBannerDismissed(true)}>
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {/* 快速记一笔 */}
       <section aria-label="快速记一笔" className="xc-section sec-quick">
@@ -1223,7 +1303,7 @@ function HomeView({
             {recentDances.length ? (
               <div className="dance-records">
                 {recentDances.map((d) => (
-                  <DanceRecLine key={d.id} d={d} />
+                  <DanceRecLine key={d.id} d={d} onEdit={() => openSheet({ kind: "dance", editDance: d })} />
                 ))}
               </div>
             ) : null}
@@ -1283,6 +1363,10 @@ function HomeView({
                     <span aria-hidden="true">✓</span> 吃过了
                   </button>
                   <MapPin query={w.name} city={w.city} address={w.address} />
+                  <EditAct
+                    label={`编辑想吃的${w.name}`}
+                    onEdit={() => openSheet({ kind: "wish", editWish: w })}
+                  />
                   <DeleteAct
                     label={`删除想吃的${w.name}`}
                     onDelete={() => deleteWishMutation.mutate(w.id)}
@@ -1540,6 +1624,10 @@ function MapView({
                   吃过了
                 </button>
                 <MapPin query={w.name} city={w.city} address={w.address} />
+                <EditAct
+                  label={`编辑想吃的${w.name}`}
+                  onEdit={() => openSheet({ kind: "wish", editWish: w })}
+                />
                 <DeleteAct label={`删除想吃的${w.name}`} onDelete={() => deleteWishMutation.mutate(w.id)} />
               </div>
             </div>
@@ -1702,13 +1790,25 @@ function TimelineView({
   goDanceDay,
   goCard,
   goHome,
+  openSheet,
+  showToast,
 }: {
   data: State;
   goMapCity: (prov: string, city: string) => void;
   goDanceDay: (iso: string) => void;
   goCard: (c: Card) => void;
   goHome: () => void;
+  openSheet: (s: Sheet) => void;
+  showToast: (m: string) => void;
 }) {
+  const queryClient = useQueryClient();
+  const deleteMoodMutation = useMutation({
+    mutationFn: (id: number) => api.deleteMood({ id }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["state"] });
+      showToast("删掉啦");
+    },
+  });
   const entries = useMemo<TlEntry[]>(() => {
     const rank = { eat: 0, dance: 1, card: 2, mood: 3 } as const;
     const list: TlEntry[] = [
@@ -1864,9 +1964,42 @@ function TimelineView({
       else if (e.kind === "card") goCard(e.card);
       else goHome();
     };
+    if (e.kind === "mood") {
+      const key = `mood-${e.iso}-${e.mood.id}`;
+      return (
+        <div key={key} className="tl-card tl-card-row">
+          <button
+            type="button"
+            className="tl-card-main"
+            aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的心情记录，点开去编辑`}
+            onClick={() => openSheet({ kind: "mood", editMood: e.mood })}
+          >
+            <div className="tl-anchor">
+              <div className="d">{dt.getDate()}</div>
+              <div className="w">周{DOW_NAMES[dt.getDay()]}</div>
+            </div>
+            <div className="tl-body">
+              <img
+                className="tl-mood-img"
+                src={MOOD_FACES.find((f) => f.word === e.mood.word)?.img ?? orangeWhole}
+                alt=""
+              />
+              <div className="tl-main">
+                <div className="tl-name">心情 · {e.mood.word}</div>
+                {e.mood.note ? <div className="tl-sub">{e.mood.note}</div> : null}
+              </div>
+            </div>
+          </button>
+          <div className="row-actions tl-card-actions">
+            <EditAct label="编辑这条心情记录" onEdit={() => openSheet({ kind: "mood", editMood: e.mood })} />
+            <DeleteAct label="删除这条心情记录" onDelete={() => deleteMoodMutation.mutate(e.mood.id)} />
+          </div>
+        </div>
+      );
+    }
     return (
       <button
-        key={`${e.kind}-${e.iso}-${e.kind === "eat" ? e.shop.id : e.kind === "dance" ? e.dance.id : e.kind === "card" ? e.card.id : e.mood.id}`}
+        key={`${e.kind}-${e.iso}-${e.kind === "eat" ? e.shop.id : e.kind === "dance" ? e.dance.id : e.card.id}`}
         type="button"
         className="tl-card"
         aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的记录，点开去看看`}
@@ -1929,19 +2062,7 @@ function TimelineView({
                 </div>
               </div>
             </>
-          ) : (
-            <>
-              <img
-                className="tl-mood-img"
-                src={MOOD_FACES.find((f) => f.word === e.mood.word)?.img ?? orangeWhole}
-                alt=""
-              />
-              <div className="tl-main">
-                <div className="tl-name">心情 · {e.mood.word}</div>
-                {e.mood.note ? <div className="tl-sub">{e.mood.note}</div> : null}
-              </div>
-            </>
-          )}
+          ) : null}
         </div>
       </button>
     );
@@ -2163,7 +2284,7 @@ function DanceView({
           ) : (
             <div className="dance-records plain">
               {inRange.map((d) => (
-                <DanceRecLine key={d.id} d={d} seedTag onDelete={() => deleteDanceMutation.mutate(d.id)} />
+                <DanceRecLine key={d.id} d={d} seedTag onEdit={() => openSheet({ kind: "dance", editDance: d })} onDelete={() => deleteDanceMutation.mutate(d.id)} />
               ))}
             </div>
           )}
@@ -2543,10 +2664,12 @@ function ShopForm({
 }
 
 function WishForm({
+  editWish,
   onSaved,
   setDirty,
   showToast,
 }: {
+  editWish?: Wish;
   onSaved: () => void;
   setDirty: (d: boolean) => void;
   showToast: (m: string) => void;
@@ -2555,17 +2678,26 @@ function WishForm({
   const queryClient = useQueryClient();
   const state = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
   const openMap = useContext(MapPlaceContext)!;
-  const { place, setPlace, setDefaultCity, dirty: placeDirty } = useFormPlace();
+  const { place, setPlace, setDefaultCity, dirty: placeDirty } = useFormPlace({
+    name: editWish?.name ?? "",
+    city: editWish ? cityOf(editWish) || editWish.city : "",
+    address: editWish?.address ?? "",
+    province: editWish?.prov,
+  });
   const { name, city, address, province } = place;
-  const [note, setNote] = useState("");
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [note, setNote] = useState(editWish?.note ?? "");
+  const [moreOpen, setMoreOpen] = useState(!!editWish);
   const [needProv, setNeedProv] = useState(false);
   const [customProvName, setCustomProvName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDirty(placeDirty || Boolean(note.trim() || customProvName.trim()));
-  }, [placeDirty, note, customProvName, setDirty]);
+    setDirty(
+      placeDirty ||
+        Boolean(customProvName.trim()) ||
+        note.trim() !== (editWish?.note ?? "").trim(),
+    );
+  }, [placeDirty, note, customProvName, setDirty, editWish]);
 
   const knownCities = useMemo(() => {
     const out: string[] = [];
@@ -2582,7 +2714,7 @@ function WishForm({
   const addCustomProvMutation = useMutation({
     mutationFn: (args: Parameters<typeof api.addCustomProv>[0]) => api.addCustomProv(args),
   });
-  const mut = useMutation({
+  const addMut = useMutation({
     mutationFn: (args: Parameters<typeof api.addWish>[0]) => api.addWish(args),
     onSuccess: () => {
       haptic("success");
@@ -2592,9 +2724,24 @@ function WishForm({
     },
     onError: () => setError("没存上，再试一次呀"),
   });
+  const updateMut = useMutation({
+    mutationFn: (args: Parameters<typeof api.updateWish>[0]) => api.updateWish(args),
+    onSuccess: () => {
+      haptic("success");
+      queryClient.invalidateQueries({ queryKey: ["state"] });
+      showToast("改好啦");
+      onSaved();
+    },
+    onError: () => setError("没存上，再试一次呀"),
+  });
+  const mut = editWish ? updateMut : addMut;
 
   const saveWithProv = (provKey: string) => {
-    mut.mutate({ name: name.trim(), city: normCity(city), address: address.trim(), prov: provKey, note: note.trim() });
+    if (editWish) {
+      updateMut.mutate({ id: editWish.id, name: name.trim(), city: normCity(city), address: address.trim(), prov: provKey, note: note.trim() });
+    } else {
+      addMut.mutate({ name: name.trim(), city: normCity(city), address: address.trim(), prov: provKey, note: note.trim() });
+    }
   };
   const saveCustomProv = async () => {
     const short = customProvName.trim().replace(/(省|市|自治区|特别行政区)$/, "");
@@ -2634,8 +2781,8 @@ function WishForm({
         saveWithProv(guess);
       }}
     >
-      <h3 className="hand">想吃一家</h3>
-      <p className="sheet-hint">先记下来，吃到了再划掉它。</p>
+      <h3 className="hand">{editWish ? "改一改" : "想吃一家"}</h3>
+      <p className="sheet-hint">{editWish ? "把记错的地方改过来就好。" : "先记下来，吃到了再划掉它。"}</p>
       <LocationFields prefix="wish" kind="shop" place={place} recentCities={knownCities}
         openMap={openMap} showToast={showToast} setDefaultCity={setDefaultCity}
         change={(next) => { setPlace(next); setError(null); if (next.city !== city) setNeedProv(false); }} />
@@ -2695,7 +2842,7 @@ function WishForm({
         </p>
       ) : null}
       <button type="submit" className="sheet-done" disabled={mut.isPending}>
-        {needProv ? "选好省份，就加进清单" : "加进清单"}
+        {needProv ? "选好省份，就加进清单" : editWish ? "改好啦" : "加进清单"}
       </button>
     </form>
   );
@@ -2705,10 +2852,12 @@ const defaultDanceStyle = "编舞";
 const defaultDanceMinutes = 120;
 
 function DanceForm({
+  editDance,
   onSaved,
   setDirty,
   showToast,
 }: {
+  editDance?: Dance;
   onSaved: () => void;
   setDirty: (d: boolean) => void;
   showToast: (m: string) => void;
@@ -2717,21 +2866,25 @@ function DanceForm({
   const queryClient = useQueryClient();
   const state = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
   const openMap = useContext(MapPlaceContext)!;
-  const { place, setPlace, setDefaultCity, dirty: placeDirty } = useFormPlace();
+  const { place, setPlace, setDefaultCity, dirty: placeDirty } = useFormPlace({
+    name: editDance?.studio ?? "",
+    city: editDance ? normCity(editDance.city) || editDance.city : "",
+    address: editDance?.address ?? "",
+  });
   const { name: studio, city, address } = place;
-  const [style, setStyle] = useState(defaultDanceStyle);
-  const [minutes, setMinutes] = useState(defaultDanceMinutes);
-  const [initialDate] = useState(todayIso);
+  const [style, setStyle] = useState(editDance?.style || defaultDanceStyle);
+  const [minutes, setMinutes] = useState(editDance?.minutes ?? defaultDanceMinutes);
+  const [initialDate] = useState(() => editDance?.date ?? todayIso());
   const [date, setDate] = useState(initialDate);
-  const [timeText, setTimeText] = useState("");
-  const [note, setNote] = useState("");
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [timeText, setTimeText] = useState(editDance?.timeText ?? "");
+  const [note, setNote] = useState(editDance?.note ?? "");
+  const [moreOpen, setMoreOpen] = useState(!!editDance);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDirty(placeDirty || style !== defaultDanceStyle || minutes !== defaultDanceMinutes ||
-      date !== initialDate || Boolean(timeText.trim() || note.trim()));
-  }, [placeDirty, style, minutes, date, initialDate, timeText, note, setDirty]);
+    setDirty(placeDirty || style !== (editDance?.style || defaultDanceStyle) || minutes !== (editDance?.minutes ?? defaultDanceMinutes) ||
+      date !== initialDate || timeText.trim() !== (editDance?.timeText ?? "").trim() || note.trim() !== (editDance?.note ?? "").trim());
+  }, [placeDirty, style, minutes, date, initialDate, timeText, note, setDirty, editDance]);
 
   const studios = useMemo(
     () => [...new Set((state.data?.dances ?? []).map((d) => d.studio).filter(Boolean))].slice(0, 6),
@@ -2743,7 +2896,7 @@ function DanceForm({
     [state.data],
   );
 
-  const mut = useMutation({
+  const addMut = useMutation({
     mutationFn: (args: Parameters<typeof api.addDance>[0]) => api.addDance(args),
     onSuccess: () => {
       haptic("success");
@@ -2753,6 +2906,17 @@ function DanceForm({
     },
     onError: () => setError("没存上，再试一次呀"),
   });
+  const updateMut = useMutation({
+    mutationFn: (args: Parameters<typeof api.updateDance>[0]) => api.updateDance(args),
+    onSuccess: () => {
+      haptic("success");
+      queryClient.invalidateQueries({ queryKey: ["state"] });
+      showToast("改好啦");
+      onSaved();
+    },
+    onError: () => setError("没存上，再试一次呀"),
+  });
+  const mut = editDance ? updateMut : addMut;
 
   return (
     <form
@@ -2766,20 +2930,34 @@ function DanceForm({
           setError("城市填地级市，区和街道可以写进地址");
           return;
         }
-        mut.mutate({
-          date,
-          minutes,
-          studio: studio.trim(),
-          city: normCity(city),
-          address: address.trim(),
-          style,
-          timeText: timeText.trim(),
-          note: note.trim(),
-        });
+        if (editDance) {
+          updateMut.mutate({
+            id: editDance.id,
+            date,
+            minutes,
+            studio: studio.trim(),
+            city: normCity(city),
+            address: address.trim(),
+            style,
+            timeText: timeText.trim(),
+            note: note.trim(),
+          });
+        } else {
+          addMut.mutate({
+            date,
+            minutes,
+            studio: studio.trim(),
+            city: normCity(city),
+            address: address.trim(),
+            style,
+            timeText: timeText.trim(),
+            note: note.trim(),
+          });
+        }
       }}
     >
-      <h3 className="hand">记一次跳舞</h3>
-      <p className="sheet-hint">舞房、舞种都给你备好啦，点两下就行。</p>
+      <h3 className="hand">{editDance ? "改一改" : "记一次跳舞"}</h3>
+      <p className="sheet-hint">{editDance ? "把记错的地方改过来就好。" : "舞房、舞种都给你备好啦，点两下就行。"}</p>
       <LocationFields prefix="dance" kind="dance" place={place} recentNames={studios} recentCities={recentCities}
         openMap={openMap} showToast={showToast} setDefaultCity={setDefaultCity}
         change={(next) => { setPlace(next); setError(null); }} />
@@ -2853,31 +3031,33 @@ function DanceForm({
         </p>
       ) : null}
       <button type="submit" className="sheet-done" disabled={mut.isPending}>
-        记好啦
+        {editDance ? "改好啦" : "记好啦"}
       </button>
     </form>
   );
 }
 
 function MoodForm({
+  editMood,
   onSaved,
   setDirty,
   showToast,
 }: {
+  editMood?: Mood;
   onSaved: () => void;
   setDirty: (d: boolean) => void;
   showToast: (m: string) => void;
 }) {
   const haptic = useContext(HapticContext);
   const queryClient = useQueryClient();
-  const [word, setWord] = useState<string | null>(null);
-  const [note, setNote] = useState("");
+  const [word, setWord] = useState<string | null>(editMood?.word ?? null);
+  const [note, setNote] = useState(editMood?.note ?? "");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDirty(word !== null || note.trim() !== "");
-  }, [word, note, setDirty]);
-  const mut = useMutation({
+    setDirty(word !== (editMood?.word ?? null) || note.trim() !== (editMood?.note ?? "").trim());
+  }, [word, note, setDirty, editMood]);
+  const addMut = useMutation({
     mutationFn: (args: Parameters<typeof api.addMood>[0]) => api.addMood(args),
     onSuccess: () => {
       haptic("success");
@@ -2887,6 +3067,17 @@ function MoodForm({
     },
     onError: () => setError("没存上，再试一次呀"),
   });
+  const updateMut = useMutation({
+    mutationFn: (args: Parameters<typeof api.updateMood>[0]) => api.updateMood(args),
+    onSuccess: () => {
+      haptic("success");
+      queryClient.invalidateQueries({ queryKey: ["state"] });
+      showToast("改好啦");
+      onSaved();
+    },
+    onError: () => setError("没存上，再试一次呀"),
+  });
+  const mut = editMood ? updateMut : addMut;
   const pickedFace = MOOD_FACES.find((f) => f.word === word);
   return (
     <form
@@ -2896,11 +3087,15 @@ function MoodForm({
           setError("先点一颗小橙呀");
           return;
         }
-        mut.mutate({ date: todayIso(), word, note: note.trim() });
+        if (editMood) {
+          updateMut.mutate({ id: editMood.id, date: editMood.date, word, note: note.trim() });
+        } else {
+          addMut.mutate({ date: todayIso(), word, note: note.trim() });
+        }
       }}
     >
-      <h3 className="hand">补一句心情</h3>
-      <p className="sheet-hint">想写就写一句，不写也成。</p>
+      <h3 className="hand">{editMood ? "改一改" : "补一句心情"}</h3>
+      <p className="sheet-hint">{editMood ? "把记错的地方改过来就好。" : "想写就写一句，不写也成。"}</p>
       <div className="mood-pick-row" role="group" aria-label="选心情">
         {MOOD_FACES.map((f) => (
           <button
@@ -2940,7 +3135,7 @@ function MoodForm({
         </p>
       ) : null}
       <button type="submit" className="sheet-done" disabled={mut.isPending}>
-        记好啦
+        {editMood ? "改好啦" : "记好啦"}
       </button>
     </form>
   );

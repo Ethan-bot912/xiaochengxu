@@ -492,6 +492,37 @@ export const Actions = {
     },
   }),
 
+  updateWish: defineAction({
+    description: "修改想吃清单里的一条记录。",
+    request: z.object({
+      id: z.number().int().positive(),
+      name: z.string().min(1).max(60),
+      city: z.string().max(40).optional(),
+      prov: z.string().max(40).optional(),
+      address: z.string().max(160).optional(),
+      note: z.string().max(300).optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.wishlist).where(eq(schema.wishlist.id, args.id));
+      const existing = rows[0];
+      if (!existing) throw new Error("updateWish: 记录不存在");
+      await db
+        .update(schema.wishlist)
+        .set({
+          name: args.name,
+          city: args.city ?? existing.city,
+          prov: args.prov ?? existing.prov,
+          address: args.address ?? existing.address,
+          note: args.note ?? existing.note,
+        })
+        .where(eq(schema.wishlist.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   drawTodayCard: defineAction({
     description:
       "按本地自然日抽卡并存入卡包，同一天重复调用只重播。",
@@ -606,6 +637,44 @@ export const Actions = {
     },
   }),
 
+  updateDance: defineAction({
+    description: "修改一条跳舞记录。",
+    request: z.object({
+      id: z.number().int().positive(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      minutes: z.number().int().min(1).max(600),
+      studio: z.string().max(60).optional(),
+      city: z.string().max(40).optional(),
+      address: z.string().max(160).optional(),
+      style: z.string().max(40).optional(),
+      timeText: z.string().max(40).optional(),
+      note: z.string().max(300).optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      if (args.date > serverTodayIso()) throw new Error("日期不能是未来");
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.dances).where(eq(schema.dances.id, args.id));
+      const existing = rows[0];
+      if (!existing) throw new Error("updateDance: 记录不存在");
+      await db
+        .update(schema.dances)
+        .set({
+          date: args.date,
+          minutes: args.minutes,
+          studio: args.studio ?? existing.studio,
+          city: args.city ?? existing.city,
+          address: args.address ?? existing.address,
+          style: args.style ?? existing.style,
+          timeText: args.timeText ?? existing.timeText,
+          note: args.note ?? existing.note,
+        })
+        .where(eq(schema.dances.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   openExternalMap: defineAction({
     description: "用设备上的地图或点评 App 搜索地点。",
     request: z.object({
@@ -658,6 +727,34 @@ export const Actions = {
       if (!row) throw new Error("addMood: insert returned no rows");
       ctx.invalidateQueries();
       return { id: row.id, createdAt: row.createdAt.getTime() };
+    },
+  }),
+
+  updateMood: defineAction({
+    description: "修改一条心情记录。",
+    request: z.object({
+      id: z.number().int().positive(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      word: z.string().min(1).max(20),
+      note: z.string().max(300).optional(),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      if (args.date > serverTodayIso()) throw new Error("日期不能是未来");
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.moods).where(eq(schema.moods.id, args.id));
+      const existing = rows[0];
+      if (!existing) throw new Error("updateMood: 记录不存在");
+      await db
+        .update(schema.moods)
+        .set({
+          date: args.date,
+          word: args.word,
+          note: args.note ?? existing.note,
+        })
+        .where(eq(schema.moods.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 

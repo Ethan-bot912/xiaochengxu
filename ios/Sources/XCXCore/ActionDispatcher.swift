@@ -49,6 +49,8 @@ public final class ActionDispatcher {
             return try store.addWish(dec.decode(AddWishRequest.self, from: argsData))
         case "deleteWish":
             return try store.deleteWish(dec.decode(DeleteWishRequest.self, from: argsData))
+        case "updateWish":
+            return try store.updateWish(dec.decode(UpdateWishRequest.self, from: argsData))
         case "collectCard":
             return try store.collectCard(dec.decode(CollectCardRequest.self, from: argsData))
         case "deleteCard":
@@ -57,10 +59,14 @@ public final class ActionDispatcher {
             return try store.addDance(dec.decode(AddDanceRequest.self, from: argsData), today: today)
         case "deleteDance":
             return try store.deleteDance(dec.decode(DeleteDanceRequest.self, from: argsData))
+        case "updateDance":
+            return try store.updateDance(dec.decode(UpdateDanceRequest.self, from: argsData), today: today)
         case "addMood":
             return try store.addMood(dec.decode(AddMoodRequest.self, from: argsData), today: today)
         case "deleteMood":
             return try store.deleteMood(dec.decode(DeleteMoodRequest.self, from: argsData))
+        case "updateMood":
+            return try store.updateMood(dec.decode(UpdateMoodRequest.self, from: argsData), today: today)
         case "addCustomProv":
             return try store.addCustomProv(dec.decode(AddCustomProvRequest.self, from: argsData))
         case "drawTodayCard":
