@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useL
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiRequest, type ApiResponse } from "./api";
 import { nextCatLine, type CatId } from "./cat-lines";
-import { PlaceLookupSheet, type MapPlace, type PlaceTarget } from "./PlaceLookupSheet";
+import { PlaceLookupSheet, type MapPlace } from "./PlaceLookupSheet";
+import { LocationFields, useFormPlace } from "./LocationFields";
 import { ZoomableMap } from "./ZoomableMap";
 import { normalizeCity as normCity } from "./places";
 import { playNativeHaptic, type HapticStyle } from "./rpc";
@@ -70,7 +71,7 @@ type TodayDraw = NonNullable<State["todayDraw"]>;
 type Dance = State["dances"][number];
 type Mood = State["moods"][number];
 type MapRequest = ApiRequest<typeof api, "openExternalMap">;
-const MapPlaceContext = createContext<((place: MapPlace, target?: PlaceTarget) => void) | null>(null);
+const MapPlaceContext = createContext<((place: MapPlace) => void) | null>(null);
 const HapticContext = createContext<(style: HapticStyle) => void>(() => {});
 const HAPTIC_PREF = "xcx.haptics";
 
@@ -89,11 +90,10 @@ function scrollToPageTop() {
 
 type Tab = "home" | "map" | "timeline" | "dance";
 type Sheet =
-  | { kind: "shop"; title: string; hint: string; wish?: Wish; name?: string; city?: string; note?: string; editShop?: Shop }
+  | { kind: "shop"; title: string; hint: string; wish?: Wish; name?: string; city?: string; prov?: string; note?: string; editShop?: Shop }
   | { kind: "wish" }
   | { kind: "dance" }
-  | { kind: "mood" }
-  | null;
+  | { kind: "mood" };
 
 // ---------- 日期工具（本地日期字符串 YYYY-MM-DD） ----------
 function p2(n: number) {
@@ -175,17 +175,17 @@ function cityOf(place: { city: string; prov: string }) {
 }
 
 // ---------- 小组件 ----------
-function MapPin({ query, city, address, target }: MapPlace & { target?: PlaceTarget }) {
+function MapPin({ query, city, address }: MapPlace) {
   const open = useContext(MapPlaceContext)!;
   return (
     <button
       type="button"
       className="place-pin"
-      aria-label={target ? "搜地点或打开地图" : "打开地图"}
+      aria-label="打开地图"
       aria-haspopup="dialog"
       onClick={(e) => {
         e.stopPropagation();
-        open({ query: query.trim(), city: city?.trim(), address: address?.trim() }, target);
+        open({ query: query.trim(), city: city?.trim(), address: address?.trim() });
       }}
     >
       <img src={navMap} alt="" />
@@ -213,22 +213,6 @@ function CatSticker({ cat, img, label, className = "" }: { cat: CatId; img: stri
       <img className={pats ? "pet" : undefined} key={pats} src={img} alt="" />
       {line ? <span className="cat-bubble" aria-live="polite" key={`talk-${pats}`}>{line}</span> : null}
     </button>
-  );
-}
-
-function AddressField({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
-  return (
-    <>
-      <label className="f-label" htmlFor={id}>地址（选填）</label>
-      <input
-        id={id}
-        type="text"
-        maxLength={160}
-        placeholder="街道、门牌号或商场楼层"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </>
   );
 }
 
@@ -484,9 +468,9 @@ export function App() {
     }
     if (enabled) haptic("light");
   };
-  const [sheet, setSheet] = useState<Sheet>(null);
+  const [sheet, setSheet] = useState<(Sheet & { token: number }) | null>(null);
   const [viewerCard, setViewerCard] = useState<Card | null>(null);
-  const [mapPlace, setMapPlace] = useState<{ place: MapPlace; target?: PlaceTarget } | null>(null);
+  const [mapPlace, setMapPlace] = useState<MapPlace | null>(null);
   const [toast, setToast] = useState<{ message: string; fallback?: MapRequest } | null>(null);
   const [celebrate, setCelebrate] = useState<string | null>(null);
   const [mapProv, setMapProv] = useState<string>("guangdong");
@@ -495,19 +479,27 @@ export function App() {
   const [boxOpenSignal, setBoxOpenSignal] = useState(0);
   const toastTimer = useRef<number | null>(null);
   const dismissCelebrate = useCallback(() => setCelebrate(null), []);
+  const sheetToken = useRef(0);
   const sheetDirtyRef = useRef(false);
+  const activeSheetToken = sheet?.token;
   const markSheetDirty = useCallback((d: boolean) => {
-    sheetDirtyRef.current = d;
-  }, []);
+    if (sheetToken.current === activeSheetToken) sheetDirtyRef.current = d;
+  }, [activeSheetToken]);
   const openSheet = (s: Sheet) => {
     haptic("light");
     sheetDirtyRef.current = false;
-    setSheet(s);
+    setSheet({ ...s, token: ++sheetToken.current });
   };
-  const requestCloseSheet = () => {
-    if (sheetDirtyRef.current && !window.confirm("还没存的内容会丢掉，确定要关闭吗？")) return;
+  const finishSheet = (token: number) => {
+    if (sheetToken.current !== token) return;
+    sheetToken.current++;
     sheetDirtyRef.current = false;
     setSheet(null);
+  };
+  const requestCloseSheet = () => {
+    if (!sheet || sheetToken.current !== sheet.token) return;
+    if (sheetDirtyRef.current && !window.confirm("还没存的内容会丢掉，确定要关闭吗？")) return;
+    finishSheet(sheet.token);
   };
   useEffect(() => {
     if (!sheet || mapPlace) return;
@@ -525,13 +517,13 @@ export function App() {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), fallback ? 6500 : 2200);
   };
-  const showMapMenu = (place: MapPlace, target?: PlaceTarget) => {
-    if (!target && !place.query && !place.city && !place.address) {
+  const showMapMenu = (place: MapPlace) => {
+    if (!place.query && !place.city && !place.address) {
       showToast("先填写地点呀");
       return;
     }
     setToast(null);
-    setMapPlace({ place, target });
+    setMapPlace(place);
   };
   const openMap = async (request: MapRequest) => {
     if (!request.query && !request.city && !request.address) {
@@ -683,7 +675,7 @@ export function App() {
       {sheet ? (
         <>
           <div className="scrim" onClick={requestCloseSheet} aria-hidden="true" />
-          <div className="sheet form-sheet" role="dialog" aria-modal="true">
+          <div key={sheet.token} className="sheet form-sheet" role="dialog" aria-modal="true">
             <button
               type="button"
               className="sheet-close"
@@ -700,19 +692,20 @@ export function App() {
                 wish={sheet.wish}
                 initName={sheet.name}
                 initCity={sheet.city}
+                initProv={sheet.prov}
                 initNote={sheet.note}
                 editShop={sheet.editShop}
-                close={requestCloseSheet}
+                onSaved={() => finishSheet(sheet.token)}
                 setDirty={markSheetDirty}
                 showToast={showToast}
                 showCelebrate={showCelebrate}
               />
             ) : sheet.kind === "wish" ? (
-              <WishForm close={requestCloseSheet} setDirty={markSheetDirty} showToast={showToast} />
+              <WishForm onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
             ) : sheet.kind === "dance" ? (
-              <DanceForm close={requestCloseSheet} setDirty={markSheetDirty} showToast={showToast} />
+              <DanceForm onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
             ) : (
-              <MoodForm close={requestCloseSheet} setDirty={markSheetDirty} showToast={showToast} />
+              <MoodForm onSaved={() => finishSheet(sheet.token)} setDirty={markSheetDirty} showToast={showToast} />
             )}
           </div>
         </>
@@ -733,15 +726,7 @@ export function App() {
         </div>
       ) : null}
       {mapPlace ? (
-        <PlaceLookupSheet {...mapPlace} close={() => setMapPlace(null)} open={(request) => void openMap(request)}
-          fill={(result) => {
-            mapPlace.target?.fill(result);
-            haptic("success");
-            setMapPlace(null);
-            const label = mapPlace.target?.kind === "dance" ? "舞房" : "店名";
-            showToast(result.city ? `已填好${label}和地址` : `已填好${label}和地址，再确认一下城市呀`);
-          }}
-        />
+        <PlaceLookupSheet place={mapPlace} close={() => setMapPlace(null)} open={(request) => void openMap(request)} />
       ) : null}
       {celebrate ? <MilestoneCelebration message={celebrate} close={dismissCelebrate} /> : null}
     </MapPlaceContext.Provider>
@@ -1623,7 +1608,9 @@ function MapView({
           type="button"
           className="add-shop-btn"
           onClick={() =>
-            openSheet({ kind: "shop", title: "记一家新店", hint: "写下店名和城市，点一点星星，就齐啦。" })
+            openSheet({ kind: "shop", title: "记一家新店", hint: "写下店名和城市，点一点星星，就齐啦。",
+              ...(shownCity !== "全部" && shownCity ? { city: shownCity, prov: selectedProv } : {}),
+            })
           }
         >
           ＋ 记一家新店
@@ -2237,9 +2224,10 @@ function ShopForm({
   wish,
   initName,
   initCity,
+  initProv,
   initNote,
   editShop,
-  close,
+  onSaved,
   setDirty,
   showToast,
   showCelebrate,
@@ -2250,20 +2238,25 @@ function ShopForm({
   wish?: Wish;
   initName?: string;
   initCity?: string;
+  initProv?: string;
   initNote?: string;
   editShop?: Shop;
-  close: () => void;
+  onSaved: () => void;
   setDirty: (d: boolean) => void;
   showToast: (m: string) => void;
   showCelebrate: (m: string) => void;
 }) {
   const haptic = useContext(HapticContext);
   const queryClient = useQueryClient();
-  const [name, setName] = useState(editShop?.name ?? initName ?? "");
-  const initialCity = editShop ? cityOf(editShop) || editShop.city : wish ? cityOf(wish) || wish.city : initCity ?? "";
-  const [city, setCity] = useState(initialCity);
-  const initialAddress = editShop?.address ?? wish?.address ?? "";
-  const [address, setAddress] = useState(initialAddress);
+  const openMap = useContext(MapPlaceContext)!;
+  const initialPlace = editShop ?? wish;
+  const { place, setPlace, setDefaultCity, dirty: placeDirty } = useFormPlace({
+    name: editShop?.name ?? initName ?? "",
+    city: initialPlace ? cityOf(initialPlace) || initialPlace.city : initCity ?? "",
+    address: initialPlace?.address ?? "",
+    province: initialPlace?.prov || initProv,
+  });
+  const { name, city, address, province } = place;
   const [stars, setStars] = useState(editShop?.stars ?? 0);
   const [moreOpen, setMoreOpen] = useState(!!editShop);
   const [cat, setCat] = useState(editShop?.cat ?? "milktea");
@@ -2277,19 +2270,17 @@ function ShopForm({
 
   useEffect(() => {
     setDirty(
-      name.trim() !== (editShop?.name ?? initName ?? "").trim() ||
-        city.trim() !== initialCity.trim() ||
-        address.trim() !== initialAddress.trim() ||
+      placeDirty ||
         stars !== (editShop?.stars ?? 0) ||
         cat !== (editShop?.cat ?? "milktea") ||
         date !== (editShop?.date ?? todayIso()) ||
         note.trim() !== (editShop?.note ?? initNote ?? "").trim() ||
+        Boolean(customProvName.trim()) ||
         photo !== null ||
         removePhoto,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, city, address, stars, cat, date, note, photo, removePhoto]);
-  useEffect(() => () => setDirty(false), [setDirty]);
+  }, [placeDirty, stars, cat, date, note, customProvName, photo, removePhoto]);
 
   const knownCities = useMemo(() => {
     const out: string[] = [];
@@ -2310,10 +2301,7 @@ function ShopForm({
       queryClient.invalidateQueries({ queryKey: ["state"] });
       if (res.milestone) showCelebrate(res.milestone);
       else showToast(wish ? "吃过啦，记下来了" : "记好啦");
-      // 修复已知问题#1：保存成功后先清 dirty 标记，close() 才不会
-      // 误把刚存好的内容当成「还没存的内容」弹出放弃确认。
-      setDirty(false);
-      close();
+      onSaved();
     },
     onError: () => setError("没存上，再试一次呀"),
   });
@@ -2324,8 +2312,7 @@ function ShopForm({
       haptic("success");
       queryClient.invalidateQueries({ queryKey: ["state"] });
       showToast("改好啦");
-      setDirty(false);
-      close();
+      onSaved();
     },
     onError: () => setError("没存上，再试一次呀"),
   });
@@ -2377,7 +2364,7 @@ function ShopForm({
     }
     setError(null);
     const normalized = normCity(city);
-    const guess = CITY_PROV[normalized] ?? (normalized === normCity(initialCity) ? editShop?.prov || wish?.prov : undefined);
+    const guess = province ?? CITY_PROV[normalized];
     if (guess) {
       void saveWithProv(guess);
       return;
@@ -2412,29 +2399,9 @@ function ShopForm({
       <h3 className="hand">{title}</h3>
       <p className="sheet-hint">{hint}</p>
 
-      <label className="f-label" htmlFor="fName">店名</label>
-      <input id="fName" type="text" placeholder="店名" value={name} onChange={(e) => setName(e.target.value)} />
-      <label className="f-label" htmlFor="fCity">城市</label>
-      <div className="location-fields">
-        <input id="fCity" type="text" placeholder="在哪个城市吃的" value={city} onChange={(e) => setCity(e.target.value)} />
-        <MapPin query={name} city={city} address={address} target={{ kind: "shop", fill: (result) => {
-          setName(result.name);
-          setCity(result.city);
-          setAddress(result.address);
-          setMoreOpen(true);
-          setNeedProv(false);
-          setError(null);
-        } }} />
-      </div>
-      {knownCities.length ? (
-        <div className="f-chips">
-          {knownCities.map((c) => (
-            <button key={c} type="button" className="f-chip" onClick={() => setCity(c)}>
-              {c}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <LocationFields prefix="shop" kind="shop" place={place} recentCities={knownCities}
+        openMap={openMap} showToast={showToast} setDefaultCity={setDefaultCity}
+        change={(next) => { setPlace(next); setError(null); if (next.city !== city) setNeedProv(false); }} />
 
       <span className="f-label">星星</span>
       <StarRow value={stars} onChange={setStars} idPrefix="fStar" />
@@ -2445,11 +2412,10 @@ function ShopForm({
         aria-expanded={moreOpen}
         onClick={() => setMoreOpen((v) => !v)}
       >
-        更多：地址、品类、日期、照片 <span className="chev">▾</span>
+        更多：品类、日期、照片 <span className="chev">▾</span>
       </button>
       {moreOpen ? (
         <div>
-          <AddressField id="fAddress" value={address} onChange={setAddress} />
           <span className="f-label">品类</span>
           <div className="cat-grid" role="group" aria-label="选品类">
             {CATS.map((c) => (
@@ -2553,7 +2519,7 @@ function ShopForm({
             placeholder="或者填省份名，如：福建"
             style={{ marginTop: 10 }}
             value={customProvName}
-            onChange={(e) => setCustomProvName(e.target.value)}
+            onChange={(e) => { setDirty(true); setCustomProvName(e.target.value); }}
             aria-label="或者填省份名"
           />
           <button type="button" className="prov-custom-btn" onClick={() => void saveCustomProv()}>
@@ -2575,20 +2541,20 @@ function ShopForm({
 }
 
 function WishForm({
-  close,
+  onSaved,
   setDirty,
   showToast,
 }: {
-  close: () => void;
+  onSaved: () => void;
   setDirty: (d: boolean) => void;
   showToast: (m: string) => void;
 }) {
   const haptic = useContext(HapticContext);
   const queryClient = useQueryClient();
   const state = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
-  const [name, setName] = useState("");
-  const [city, setCity] = useState("");
-  const [address, setAddress] = useState("");
+  const openMap = useContext(MapPlaceContext)!;
+  const { place, setPlace, setDefaultCity, dirty: placeDirty } = useFormPlace();
+  const { name, city, address, province } = place;
   const [note, setNote] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
   const [needProv, setNeedProv] = useState(false);
@@ -2596,10 +2562,8 @@ function WishForm({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDirty([name, city, address, note].some((value) => value.trim() !== ""));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, city, address, note]);
-  useEffect(() => () => setDirty(false), [setDirty]);
+    setDirty(placeDirty || Boolean(note.trim() || customProvName.trim()));
+  }, [placeDirty, note, customProvName, setDirty]);
 
   const knownCities = useMemo(() => {
     const out: string[] = [];
@@ -2622,8 +2586,7 @@ function WishForm({
       haptic("success");
       queryClient.invalidateQueries({ queryKey: ["state"] });
       showToast(`加进想吃清单啦 · ${normCity(city)}`);
-      setDirty(false);
-      close();
+      onSaved();
     },
     onError: () => setError("没存上，再试一次呀"),
   });
@@ -2660,7 +2623,7 @@ function WishForm({
           return;
         }
         setError(null);
-        const guess = CITY_PROV[normCity(city)];
+        const guess = province ?? CITY_PROV[normCity(city)];
         if (!guess) {
           setNeedProv(true);
           showToast("再选一下省份就存好啦");
@@ -2671,40 +2634,19 @@ function WishForm({
     >
       <h3 className="hand">想吃一家</h3>
       <p className="sheet-hint">先记下来，吃到了再划掉它。</p>
-      <label className="f-label" htmlFor="wName">店名</label>
-      <input id="wName" type="text" placeholder="店名" value={name} onChange={(e) => setName(e.target.value)} />
-      <label className="f-label" htmlFor="wCity">城市</label>
-      <div className="location-fields">
-        <input id="wCity" type="text" placeholder="在哪个城市" value={city} onChange={(e) => setCity(e.target.value)} />
-        <MapPin query={name} city={city} address={address} target={{ kind: "shop", fill: (result) => {
-          setName(result.name);
-          setCity(result.city);
-          setAddress(result.address);
-          setMoreOpen(true);
-          setNeedProv(false);
-          setError(null);
-        } }} />
-      </div>
-      {knownCities.length ? (
-        <div className="f-chips">
-          {knownCities.map((c) => (
-            <button key={c} type="button" className="f-chip" onClick={() => setCity(c)}>
-              {c}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <LocationFields prefix="wish" kind="shop" place={place} recentCities={knownCities}
+        openMap={openMap} showToast={showToast} setDefaultCity={setDefaultCity}
+        change={(next) => { setPlace(next); setError(null); if (next.city !== city) setNeedProv(false); }} />
       <button
         type="button"
         className={`more-toggle${moreOpen ? " open" : ""}`}
         aria-expanded={moreOpen}
         onClick={() => setMoreOpen((v) => !v)}
       >
-        更多：地址、备注 <span className="chev">▾</span>
+        更多：备注 <span className="chev">▾</span>
       </button>
       {moreOpen ? (
         <div>
-          <AddressField id="wAddress" value={address} onChange={setAddress} />
           <label className="f-label" htmlFor="wNote">
             备注（可留空）
           </label>
@@ -2737,7 +2679,7 @@ function WishForm({
             placeholder="或者填省份名，如：福建"
             style={{ marginTop: 10 }}
             value={customProvName}
-            onChange={(e) => setCustomProvName(e.target.value)}
+            onChange={(e) => { setDirty(true); setCustomProvName(e.target.value); }}
             aria-label="或者填省份名"
           />
           <button type="button" className="prov-custom-btn" onClick={() => void saveCustomProv()}>
@@ -2757,39 +2699,45 @@ function WishForm({
   );
 }
 
+const defaultDanceStyle = "编舞";
+const defaultDanceMinutes = 120;
+
 function DanceForm({
-  close,
+  onSaved,
   setDirty,
   showToast,
 }: {
-  close: () => void;
+  onSaved: () => void;
   setDirty: (d: boolean) => void;
   showToast: (m: string) => void;
 }) {
   const haptic = useContext(HapticContext);
   const queryClient = useQueryClient();
   const state = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
-  const [studio, setStudio] = useState("");
-  const [city, setCity] = useState("");
-  const [address, setAddress] = useState("");
-  const [style, setStyle] = useState("编舞");
-  const [minutes, setMinutes] = useState(120);
-  const [date, setDate] = useState(todayIso());
+  const openMap = useContext(MapPlaceContext)!;
+  const { place, setPlace, setDefaultCity, dirty: placeDirty } = useFormPlace();
+  const { name: studio, city, address } = place;
+  const [style, setStyle] = useState(defaultDanceStyle);
+  const [minutes, setMinutes] = useState(defaultDanceMinutes);
+  const [initialDate] = useState(todayIso);
+  const [date, setDate] = useState(initialDate);
   const [timeText, setTimeText] = useState("");
   const [note, setNote] = useState("");
   const [moreOpen, setMoreOpen] = useState(false);
-  const [customStudio, setCustomStudio] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const studioRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setDirty([studio, city, address, timeText, note].some((value) => value.trim() !== ""));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [studio, city, address, timeText, note]);
-  useEffect(() => () => setDirty(false), [setDirty]);
+    setDirty(placeDirty || style !== defaultDanceStyle || minutes !== defaultDanceMinutes ||
+      date !== initialDate || Boolean(timeText.trim() || note.trim()));
+  }, [placeDirty, style, minutes, date, initialDate, timeText, note, setDirty]);
 
   const studios = useMemo(
     () => [...new Set((state.data?.dances ?? []).map((d) => d.studio).filter(Boolean))].slice(0, 6),
+    [state.data],
+  );
+
+  const recentCities = useMemo(
+    () => [...new Set((state.data?.dances ?? []).map((d) => normCity(d.city)).filter(Boolean))].slice(0, 8),
     [state.data],
   );
 
@@ -2799,8 +2747,7 @@ function DanceForm({
       haptic("success");
       queryClient.invalidateQueries({ queryKey: ["state"] });
       showToast("记好啦，今天也辛苦咯");
-      setDirty(false);
-      close();
+      onSaved();
     },
     onError: () => setError("没存上，再试一次呀"),
   });
@@ -2831,67 +2778,9 @@ function DanceForm({
     >
       <h3 className="hand">记一次跳舞</h3>
       <p className="sheet-hint">舞房、舞种都给你备好啦，点两下就行。</p>
-      <label className="f-label" htmlFor="dStudio">
-        舞房
-      </label>
-      <div className="location-fields">
-        <input
-          id="dStudio"
-          ref={studioRef}
-          type="text"
-          placeholder="舞房名字，如 Sister"
-          value={studio}
-          onChange={(e) => {
-            setStudio(e.target.value);
-            setCustomStudio(false);
-          }}
-          list="studio-list"
-        />
-        <MapPin query={studio} city={city} address={address} target={{ kind: "dance", fill: (result) => {
-          setStudio(result.name);
-          setCity(result.city);
-          setAddress(result.address);
-          setMoreOpen(true);
-          setCustomStudio(false);
-          setError(null);
-        } }} />
-      </div>
-      <datalist id="studio-list">
-        {studios.map((s) => (
-          <option key={s} value={s} />
-        ))}
-      </datalist>
-      <div className="f-chips">
-        {studios.map((s) => (
-          <button
-            key={s}
-            type="button"
-            className={`f-chip${studio === s && !customStudio ? " on" : ""}`}
-            aria-pressed={studio === s && !customStudio}
-            onClick={() => {
-              setStudio(s);
-              setCustomStudio(false);
-            }}
-          >
-            {s}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={`f-chip${customStudio ? " on" : ""}`}
-          aria-pressed={customStudio}
-          onClick={() => {
-            setCustomStudio(true);
-            setStudio("");
-            window.setTimeout(() => studioRef.current?.focus(), 30);
-          }}
-        >
-          ＋ 自定义
-        </button>
-      </div>
-      {customStudio ? (
-        <p className="custom-hint">在上面的框里填舞房名字就行，填好就是它啦。</p>
-      ) : null}
+      <LocationFields prefix="dance" kind="dance" place={place} recentNames={studios} recentCities={recentCities}
+        openMap={openMap} showToast={showToast} setDefaultCity={setDefaultCity}
+        change={(next) => { setPlace(next); setError(null); }} />
       <span className="f-label">舞种</span>
       <div className="f-chips" role="group" aria-label="选舞种" style={{ marginTop: 0 }}>
         {DANCE_STYLES.map((s) => (
@@ -2900,7 +2789,7 @@ function DanceForm({
             type="button"
             className={`f-chip${style === s ? " on" : ""}`}
             aria-pressed={style === s}
-            onClick={() => setStyle(s)}
+            onClick={() => { if (s !== style) { setDirty(true); setStyle(s); } }}
           >
             {s}
           </button>
@@ -2914,7 +2803,7 @@ function DanceForm({
             type="button"
             className={`f-chip${minutes === d.minutes ? " on" : ""}`}
             aria-pressed={minutes === d.minutes}
-            onClick={() => setMinutes(d.minutes)}
+            onClick={() => { if (d.minutes !== minutes) { setDirty(true); setMinutes(d.minutes); } }}
           >
             {d.label}
           </button>
@@ -2926,17 +2815,14 @@ function DanceForm({
         aria-expanded={moreOpen}
         onClick={() => setMoreOpen((v) => !v)}
       >
-        更多：城市、地址、日期、时间、备注 <span className="chev">▾</span>
+        更多：日期、时间、备注 <span className="chev">▾</span>
       </button>
       {moreOpen ? (
         <div>
-          <label className="f-label" htmlFor="dCity">城市（选填）</label>
-          <input id="dCity" type="text" placeholder="在哪个城市跳舞" value={city} onChange={(e) => setCity(e.target.value)} />
-          <AddressField id="dAddress" value={address} onChange={setAddress} />
           <label className="f-label" htmlFor="dDate">
             日期
           </label>
-          <input id="dDate" type="date" value={date} max={todayIso()} onChange={(e) => setDate(e.target.value)} />
+          <input id="dDate" type="date" value={date} max={todayIso()} onChange={(e) => { setDirty(true); setDate(e.target.value); }} />
           <label className="f-label" htmlFor="dTime">
             时间段（可不写）
           </label>
@@ -2972,11 +2858,11 @@ function DanceForm({
 }
 
 function MoodForm({
-  close,
+  onSaved,
   setDirty,
   showToast,
 }: {
-  close: () => void;
+  onSaved: () => void;
   setDirty: (d: boolean) => void;
   showToast: (m: string) => void;
 }) {
@@ -2988,17 +2874,14 @@ function MoodForm({
 
   useEffect(() => {
     setDirty(word !== null || note.trim() !== "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [word, note]);
-  useEffect(() => () => setDirty(false), [setDirty]);
+  }, [word, note, setDirty]);
   const mut = useMutation({
     mutationFn: (args: Parameters<typeof api.addMood>[0]) => api.addMood(args),
     onSuccess: () => {
       haptic("success");
       queryClient.invalidateQueries({ queryKey: ["state"] });
       showToast("收好啦，今天也辛苦咯");
-      setDirty(false);
-      close();
+      onSaved();
     },
     onError: () => setError("没存上，再试一次呀"),
   });

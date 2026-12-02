@@ -32,6 +32,8 @@
 	<string>需要访问相册以便为店铺记录添加照片。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>需要保存照片到相册。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于在记一笔时填入所在城市，并推荐附近的店铺或舞房。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
