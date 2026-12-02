@@ -20,10 +20,10 @@ final class XCXSafety: NSObject {
     /// which naturally resets the 7-day countdown.
     private static let sevenDaysMs: Int64 = 7 * 24 * 60 * 60 * 1000
     private static let oneDayMs: Int64 = 24 * 60 * 60 * 1000
-    private static let thirtyDaysMs: Int64 = 30 * oneDayMs
-    private static let twentyMB: Int64 = 20 * 1024 * 1024
+    private static let sixHoursMs: Int64 = 6 * 60 * 60 * 1000
 
     private static let signReminderIdentifier = "xcx.safety.signReminder"
+    private static let signUrgentReminderIdentifier = "xcx.safety.signUrgentReminder"
     private static let backupReminderIdentifier = "xcx.safety.backupReminder"
 
     /// Keeps the document-picker's delegate alive for the duration of the
@@ -66,7 +66,9 @@ final class XCXSafety: NSObject {
     }
 
     func getSafetyStatus() async throws -> SafetyStatus {
-        try await buildStatus()
+        let status = try await buildStatus()
+        await rescheduleNotifications(status: status)
+        return status
     }
 
     func setSafetyReminders(signReminderOn: Bool?, backupReminderOn: Bool?) async throws -> SafetyStatus {
@@ -103,7 +105,7 @@ final class XCXSafety: NSObject {
 
         let newRecords = max(0, stats.totalRecords - stats.lastBackupRecords)
         let newBytes = max(0, stats.totalBlobBytes - stats.lastBackupBytes)
-        let (should, reason) = Self.evaluateBackupReminder(
+        let (should, reason) = SafetyPolicy.evaluateBackupReminder(
             everBackedUp: stats.lastBackupAtMs != nil,
             totalRecords: stats.totalRecords,
             lastBackupAtMs: stats.lastBackupAtMs,
@@ -120,32 +122,6 @@ final class XCXSafety: NSObject {
             newBlobBytesSinceBackup: newBytes, backupReminderOn: reminders.backupReminderOn,
             shouldRemindBackup: should, backupRemindReason: reason, notifPermission: notifPermission
         )
-    }
-
-    /// Rule from this task's spec: remind when the user has NEVER backed up
-    /// and already has 5+ records, OR it has been 30+ days since the last
-    /// backup, OR 15+ new records have accumulated since then, OR 20+MB of
-    /// new photo data has accumulated since then.
-    private static func evaluateBackupReminder(
-        everBackedUp: Bool, totalRecords: Int, lastBackupAtMs: Int64?, nowMs: Int64, newRecords: Int, newBytes: Int64
-    ) -> (Bool, String?) {
-        if !everBackedUp && totalRecords >= 5 {
-            return (true, "你还没有备份过，已经记录了 \(totalRecords) 条数据啦")
-        }
-        if let lastBackupAtMs {
-            let daysSince = (nowMs - lastBackupAtMs) / oneDayMs
-            if daysSince >= 30 {
-                return (true, "距离上次备份已经 \(daysSince) 天了")
-            }
-        }
-        if newRecords >= 15 {
-            return (true, "自上次备份后新增了 \(newRecords) 条记录")
-        }
-        if newBytes >= twentyMB {
-            let mb = Double(newBytes) / (1024 * 1024)
-            return (true, "自上次备份后新增了约 \(String(format: "%.0f", mb)) MB 的照片")
-        }
-        return (false, nil)
     }
 
     private static func executableSignedAtMs() -> Int64 {
@@ -180,34 +156,56 @@ final class XCXSafety: NSObject {
     }
 
     /// Clears any previously-scheduled safety notifications and reschedules
-    /// based on the CURRENT status: a sign-expiry reminder ~1.5 days before
-    /// `signExpiresAtMs` (re-signing resets this every time the app is
-    /// rebuilt/resubmitted), and a backup reminder once 30 days have passed
-    /// since the last backup (or since this status was first computed, if
-    /// never backed up). Each is a single one-shot local notification --
+    /// based on the CURRENT status. Sign-expiry gets two one-shot local
+    /// notifications: a primary one ~1.5 days before `signExpiresAtMs`, and
+    /// an urgent one ~6 hours before it (re-signing resets both every time
+    /// the app is rebuilt/resubmitted, since `signExpiresAtMs` is itself
+    /// recomputed from the executable's mtime). If the app is (re)opened
+    /// after a scheduled fire time has already passed -- e.g. right after a
+    /// fresh Xcode re-sign+reopen -- the corresponding reminder is instead
+    /// fired ASAP (a few seconds out) as a fallback, so the window isn't
+    /// silently missed. The primary's ASAP fallback is skipped once we're
+    /// already within the urgent window, so a stale reopen doesn't fire both
+    /// back-to-back. The backup reminder is a single one-shot notification
+    /// once 30 days have passed since the last backup (or since this status
+    /// was first computed, if never backed up). Every reminder is a one-shot;
     /// the next `getSafetyStatus`/`setSafetyReminders` call reschedules the
-    /// following one once a reminder's window has passed.
+    /// following one once a window has passed.
     private func rescheduleNotifications(status: SafetyStatus) async {
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [Self.signReminderIdentifier, Self.backupReminderIdentifier])
+        center.removePendingNotificationRequests(withIdentifiers: [
+            Self.signReminderIdentifier, Self.signUrgentReminderIdentifier, Self.backupReminderIdentifier,
+        ])
 
         guard status.notifPermission == "granted" else { return }
         let nowMs = DateUtil.nowMillis()
 
-        if status.signReminderOn {
-            let fireAtMs = status.signExpiresAtMs - Int64(1.5 * Double(Self.oneDayMs))
-            if fireAtMs > nowMs {
-                let content = UNMutableNotificationContent()
-                content.title = "晓橙序签名即将到期"
-                content.body = "再过不久就要重新签名啦，记得打开 App 刷新一下。"
-                content.sound = .default
-                await schedule(content, afterSeconds: Double(fireAtMs - nowMs) / 1000, identifier: Self.signReminderIdentifier, center: center)
+        if status.signReminderOn, status.signExpiresAtMs > nowMs {
+            let primaryFireAtMs = status.signExpiresAtMs - Int64(1.5 * Double(Self.oneDayMs))
+            let urgentFireAtMs = status.signExpiresAtMs - Self.sixHoursMs
+            let inUrgentWindow = nowMs >= urgentFireAtMs
+
+            if primaryFireAtMs > nowMs {
+                await scheduleSignReminder(afterSeconds: Double(primaryFireAtMs - nowMs) / 1000, center: center)
+            } else if !inUrgentWindow {
+                // Fell past the primary window (app reopened late) but not
+                // yet into the urgent window -- fire it now as a fallback.
+                await scheduleSignReminder(afterSeconds: 5, center: center)
+            }
+
+            if urgentFireAtMs > nowMs {
+                await scheduleUrgentSignReminder(afterSeconds: Double(urgentFireAtMs - nowMs) / 1000, center: center)
+            } else {
+                // Already inside (or past) the urgent window -- fire it now.
+                // This is the only ASAP reminder fired in that case, so a
+                // late reopen doesn't get both fallbacks at once.
+                await scheduleUrgentSignReminder(afterSeconds: 5, center: center)
             }
         }
 
         if status.backupReminderOn {
             let baseline = status.lastBackupAtMs ?? nowMs
-            let fireAtMs = baseline + Self.thirtyDaysMs
+            let fireAtMs = baseline + SafetyPolicy.thirtyDaysMs
             if fireAtMs > nowMs {
                 let content = UNMutableNotificationContent()
                 content.title = "该备份一下啦"
@@ -216,6 +214,22 @@ final class XCXSafety: NSObject {
                 await schedule(content, afterSeconds: Double(fireAtMs - nowMs) / 1000, identifier: Self.backupReminderIdentifier, center: center)
             }
         }
+    }
+
+    private func scheduleSignReminder(afterSeconds seconds: Double, center: UNUserNotificationCenter) async {
+        let content = UNMutableNotificationContent()
+        content.title = "晓橙序签名即将到期"
+        content.body = "再过不久就要重新签名啦，记得打开 App 刷新一下。"
+        content.sound = .default
+        await schedule(content, afterSeconds: seconds, identifier: Self.signReminderIdentifier, center: center)
+    }
+
+    private func scheduleUrgentSignReminder(afterSeconds seconds: Double, center: UNUserNotificationCenter) async {
+        let content = UNMutableNotificationContent()
+        content.title = "晓橙序签名即将失效！"
+        content.body = "签名很快就要失效啦，请尽快用 Xcode 覆盖安装更新，千万不要卸载 App，否则本地数据会丢失。"
+        content.sound = .default
+        await schedule(content, afterSeconds: seconds, identifier: Self.signUrgentReminderIdentifier, center: center)
     }
 
     private func schedule(_ content: UNMutableNotificationContent, afterSeconds seconds: Double, identifier: String, center: UNUserNotificationCenter) async {

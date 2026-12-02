@@ -41,6 +41,14 @@ export function openDb(
     if (user_version < 5) {
       sqlite.exec("ALTER TABLE dances ADD COLUMN city TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 5;");
     }
+    if (user_version < 6) {
+      sqlite.exec(`
+        ALTER TABLE shops ADD COLUMN dishes TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE shops ADD COLUMN photo_keys TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE dances ADD COLUMN photo_keys TEXT NOT NULL DEFAULT '[]';
+        PRAGMA user_version = 6;
+      `);
+    }
     // Keep the previous browser draw available for replay. The old ledger
     // cannot distinguish a missing collection from an intentional deletion.
     sqlite.exec(`

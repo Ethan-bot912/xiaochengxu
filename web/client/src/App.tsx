@@ -10,7 +10,17 @@ import { ZoomableMap } from "./ZoomableMap";
 import { LitRouteCard } from "./LitRouteCard";
 import { normalizeCity as normCity } from "./places";
 import { playNativeHaptic, type HapticStyle, getSafetyStatus, type SafetyStatus } from "./rpc";
-import { SafetySheet } from "./SafetySheet";
+import { SafetySheet, SignExpiryModal } from "./SafetySheet";
+import {
+  SearchSheet,
+  DanceDetailSheet,
+  PhotoLightbox,
+  type SearchShop,
+  type SearchWish,
+  type SearchDance,
+  type SearchCard,
+  type SearchMood,
+} from "./DetailViews";
 import {
   CARD_POOL,
   CARD_TAGS,
@@ -385,32 +395,47 @@ function EditAct({ label, onEdit }: { label: string; onEdit: () => void }) {
   );
 }
 
-function DanceRecLine({ d, seedTag, onDelete, onEdit }: { d: Dance; seedTag?: boolean; onDelete?: () => void; onEdit?: () => void }) {
+function DanceRecLine({ d, seedTag, onDelete, onEdit, onOpenDetail }: { d: Dance; seedTag?: boolean; onDelete?: () => void; onEdit?: () => void; onOpenDetail?: (d: Dance) => void }) {
   const dt = parseIso(d.date);
   const [expanded, setExpanded] = useState(false);
   const detail = [d.address, d.note].filter(Boolean).join(" · ");
+  const photoCount = d.photoUrls?.length ?? 0;
+  const handleActivate = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (onOpenDetail) {
+      e.stopPropagation();
+      onOpenDetail(d);
+    } else if (detail) {
+      e.stopPropagation();
+      setExpanded((v) => !v);
+    }
+  };
   return (
-    <div className="dance-rec" onClick={() => detail && setExpanded((v) => !v)}>
+    <div className="dance-rec">
       <div className="dr-head">
         <span className="dr-dot" />
-        <div className="dr-title">
+        <button
+          type="button"
+          className="dr-title dr-title-btn"
+          onClick={handleActivate}
+        >
           {dt.getMonth() + 1} 月 {dt.getDate()} 日 周{DOW_NAMES[dt.getDay()]}
           {d.timeText ? ` · ${d.timeText}` : ""}
           {d.studio ? ` · ${d.studio}` : ""}
           {seedTag && d.isSeed ? <SeedTag /> : null}
-        </div>
+        </button>
         <div className="row-actions">
           <MapPin query={d.studio} city={d.city} address={d.address} />
           {onEdit ? <EditAct label="编辑这条跳舞记录" onEdit={onEdit} /> : null}
           {onDelete ? <DeleteAct label="删除这条跳舞记录" onDelete={onDelete} /> : null}
         </div>
       </div>
-      <div className="dr-tags">
+      <button type="button" className="dr-tags dr-tags-btn" onClick={handleActivate}>
         跳了 {durText(d.minutes)}
         {d.style ? ` · ${d.style}` : ""}
         {d.city ? ` · ${d.city}` : ""}
-      </div>
-      {detail ? (
+        {photoCount > 0 ? ` · ${photoCount} 张照片` : ""}
+      </button>
+      {!onOpenDetail && detail ? (
         <div className={`dr-detail${expanded ? " expanded" : ""}`}>{detail}</div>
       ) : null}
     </div>
@@ -490,6 +515,7 @@ function BgArt({ tab }: { tab: Tab }) {
 // ---------- App 壳 ----------
 export function App() {
   const state = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
+  const queryClient = useQueryClient();
   const [tab, setTab] = useState<Tab>("home");
   const [haptics, setHaptics] = useState(loadHapticPreference);
   const hapticsRef = useRef(haptics);
@@ -513,9 +539,21 @@ export function App() {
   const [toast, setToast] = useState<{ message: string; fallback?: MapRequest } | null>(null);
   const [celebrate, setCelebrate] = useState<string | null>(null);
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [focusShopId, setFocusShopId] = useState<number | null>(null);
+  const [detailDance, setDetailDance] = useState<Dance | null>(null);
+  const [lightbox, setLightbox] = useState<{ urls: string[]; index: number; title?: string } | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const safetyStatus = useQuery({ queryKey: ["safetyStatus"], queryFn: getSafetyStatus });
-  const modalOpen = Boolean(sheet || viewerCard || mapPlace || celebrate || safetyOpen);
+  const [signAlertDismissed, setSignAlertDismissed] = useState(false);
+  const [safetyInitialExpandGuide, setSafetyInitialExpandGuide] = useState(false);
+  const otherModalOpen = Boolean(
+    sheet || viewerCard || mapPlace || celebrate || safetyOpen || searchOpen || detailDance || lightbox,
+  );
+  const signDaysLeft = safetyStatus.data?.signDaysLeft;
+  const showSignExpiryModal =
+    !otherModalOpen && !signAlertDismissed && signDaysLeft != null && signDaysLeft <= 2;
+  const modalOpen = otherModalOpen || showSignExpiryModal;
   const backgroundFocus = useRef<HTMLElement | null>(null);
   const wasModalOpen = useRef(false);
   const rememberBackgroundFocus = (event: FocusEvent<HTMLElement>) => {
@@ -537,6 +575,41 @@ export function App() {
   const markSheetDirty = useCallback((d: boolean) => {
     if (sheetToken.current === activeSheetToken) sheetDirtyRef.current = d;
   }, [activeSheetToken]);
+
+  // ---------- 搜索结果跳转 ----------
+  const pickSearchShop = (id: number) => {
+    const s = state.data?.shops.find((x) => x.id === id);
+    setSearchOpen(false);
+    if (!s) return;
+    setMapProv(s.prov);
+    setMapCity(cityOf(s) || "全部");
+    setFocusShopId(id);
+    goTab("map", true);
+  };
+  const pickSearchWish = (id: number) => {
+    const w = state.data?.wishlist.find((x) => x.id === id);
+    setSearchOpen(false);
+    if (!w) return;
+    openSheet({ kind: "wish", editWish: w });
+  };
+  const pickSearchDance = (id: number) => {
+    const d = state.data?.dances.find((x) => x.id === id);
+    setSearchOpen(false);
+    if (!d) return;
+    setDetailDance(d);
+  };
+  const pickSearchCard = (id: number) => {
+    const c = state.data?.cards.find((x) => x.id === id);
+    setSearchOpen(false);
+    if (!c) return;
+    setViewerCard(c);
+  };
+  const pickSearchMood = (id: number) => {
+    const m = state.data?.moods.find((x) => x.id === id);
+    setSearchOpen(false);
+    if (!m) return;
+    openSheet({ kind: "mood", editMood: m });
+  };
   const openSheet = (s: Sheet) => {
     haptic("light");
     sheetDirtyRef.current = false;
@@ -652,12 +725,14 @@ export function App() {
             showToast={showToast}
             safetyStatus={safetyStatus.data}
             openSafety={() => setSafetyOpen(true)}
+            openSearch={() => setSearchOpen(true)}
             goMap={(prov, city) => {
               setMapProv(prov);
               setMapCity(city ?? "全部");
               goTab("map");
             }}
             goDance={() => goTab("dance")}
+            onOpenDance={(d) => setDetailDance(d)}
             boxOpenSignal={boxOpenSignal}
             bannerDismissed={bannerDismissed}
             setBannerDismissed={setBannerDismissed}
@@ -672,6 +747,9 @@ export function App() {
             setSelectedCity={setMapCity}
             openSheet={openSheet}
             showToast={showToast}
+            focusShopId={focusShopId}
+            onClearFocus={() => setFocusShopId(null)}
+            onOpenPhoto={(urls, index, title) => setLightbox({ urls, index, title })}
           />
         ) : tab === "timeline" ? (
           <TimelineView
@@ -700,6 +778,7 @@ export function App() {
             openSheet={openSheet}
             showToast={showToast}
             focusIso={focusDanceIso}
+            onOpenDance={(d) => setDetailDance(d)}
           />
         )}
       </div>
@@ -724,7 +803,11 @@ export function App() {
       {sheet ? (
         <>
           <div className="scrim" onClick={requestCloseSheet} aria-hidden="true" />
-          <FormSheet key={sheet.token} close={requestCloseSheet} covered={Boolean(viewerCard || mapPlace || celebrate)}>
+          <FormSheet
+            key={sheet.token}
+            close={requestCloseSheet}
+            covered={Boolean(viewerCard || mapPlace || celebrate || searchOpen || detailDance || lightbox)}
+          >
             {sheet.kind === "shop" ? (
               <ShopForm
                 data={data!}
@@ -753,7 +836,12 @@ export function App() {
       ) : null}
 
       {viewerCard ? (
-        <CardViewer card={viewerCard} close={() => setViewerCard(null)} showToast={showToast} covered={Boolean(mapPlace || celebrate)} />
+        <CardViewer
+          card={viewerCard}
+          close={() => setViewerCard(null)}
+          showToast={showToast}
+          covered={Boolean(mapPlace || celebrate || searchOpen || detailDance || lightbox)}
+        />
       ) : null}
 
       {toast ? (
@@ -774,11 +862,109 @@ export function App() {
         <>
           <div className="scrim" onClick={() => setSafetyOpen(false)} aria-hidden="true" />
           <SafetySheet
-            close={() => setSafetyOpen(false)}
-            covered={Boolean(viewerCard || mapPlace || celebrate)}
+            close={() => {
+              setSafetyOpen(false);
+              setSafetyInitialExpandGuide(false);
+            }}
+            covered={Boolean(viewerCard || mapPlace || celebrate || searchOpen || detailDance || lightbox)}
             showToast={showToast}
+            initialExpandGuide={safetyInitialExpandGuide}
           />
         </>
+      ) : null}
+      {showSignExpiryModal && safetyStatus.data ? (
+        <>
+          <div className="scrim" onClick={() => setSignAlertDismissed(true)} aria-hidden="true" />
+          <SignExpiryModal
+            status={safetyStatus.data}
+            covered={false}
+            onGoGuide={() => {
+              setSafetyInitialExpandGuide(true);
+              setSignAlertDismissed(true);
+              setSafetyOpen(true);
+            }}
+            onDismiss={() => setSignAlertDismissed(true)}
+          />
+        </>
+      ) : null}
+      {searchOpen ? (
+        <>
+          <div className="scrim" onClick={() => setSearchOpen(false)} aria-hidden="true" />
+          <SearchSheet
+            shops={(state.data?.shops ?? []).map((s): SearchShop => ({
+              id: s.id,
+              name: s.name,
+              city: s.city,
+              address: s.address,
+              dishes: s.dishes,
+              photoUrls: s.photoUrls,
+            }))}
+            wishlist={(state.data?.wishlist ?? []).map((w): SearchWish => ({
+              id: w.id,
+              name: w.name,
+              city: w.city,
+              address: w.address,
+              note: w.note,
+            }))}
+            dances={(state.data?.dances ?? []).map((d): SearchDance => ({
+              id: d.id,
+              studio: d.studio,
+              date: d.date,
+              city: d.city,
+              address: d.address,
+              style: d.style,
+              note: d.note,
+              photoUrls: d.photoUrls,
+            }))}
+            cards={(state.data?.cards ?? []).map((c): SearchCard => ({
+              id: c.id,
+              name: c.name,
+              tags: c.tags,
+            }))}
+            moods={(state.data?.moods ?? []).map((m): SearchMood => ({ id: m.id, word: m.word, note: m.note }))}
+            close={() => setSearchOpen(false)}
+            covered={Boolean(viewerCard || mapPlace || celebrate || detailDance || lightbox)}
+            onPickShop={pickSearchShop}
+            onPickWish={pickSearchWish}
+            onPickDance={pickSearchDance}
+            onPickCard={pickSearchCard}
+            onPickMood={pickSearchMood}
+          />
+        </>
+      ) : null}
+      {detailDance ? (
+        <>
+          <div className="scrim" onClick={() => setDetailDance(null)} aria-hidden="true" />
+          <DanceDetailSheet
+            dance={detailDance}
+            close={() => setDetailDance(null)}
+            covered={Boolean(viewerCard || mapPlace || celebrate || lightbox)}
+            onOpenPhoto={(urls, index) => setLightbox({ urls, index })}
+            onEdit={() => {
+              const d = detailDance;
+              setDetailDance(null);
+              openSheet({ kind: "dance", editDance: d });
+            }}
+            onDelete={() => {
+              const id = detailDance.id;
+              setDetailDance(null);
+              void api.deleteDance({ id }).then(() => {
+                queryClient.invalidateQueries({ queryKey: ["state"] });
+                showToast("删掉啦");
+              });
+            }}
+            onOpenMap={(place) => setMapPlace(place)}
+          />
+        </>
+      ) : null}
+      {lightbox ? (
+        <PhotoLightbox
+          urls={lightbox.urls}
+          initialIndex={lightbox.index}
+          title={lightbox.title}
+          close={() => setLightbox(null)}
+          covered={false}
+        />
       ) : null}
     </MapPlaceContext.Provider>
     </HapticContext.Provider>
@@ -795,8 +981,10 @@ function HomeView({
   showToast,
   safetyStatus,
   openSafety,
+  openSearch,
   goMap,
   goDance,
+  onOpenDance,
   boxOpenSignal,
   bannerDismissed,
   setBannerDismissed,
@@ -809,8 +997,10 @@ function HomeView({
   showToast: (m: string) => void;
   safetyStatus?: SafetyStatus;
   openSafety: () => void;
+  openSearch: () => void;
   goMap: (prov: string, city?: string) => void;
   goDance: () => void;
+  onOpenDance: (d: Dance) => void;
   boxOpenSignal: number;
   bannerDismissed: boolean;
   setBannerDismissed: (v: boolean) => void;
@@ -1059,6 +1249,9 @@ function HomeView({
               守护
               {needsAttention ? <span className="guard-dot" aria-hidden="true" /> : null}
             </button>
+            <button className="search-trigger-btn" type="button" aria-label="搜索" onClick={openSearch}>
+              🔍 搜索
+            </button>
             <button className="haptic-switch" type="button" role="switch" aria-label="触感反馈" aria-checked={haptics} onClick={toggleHaptics}>
               <span aria-hidden="true" className="haptic-switch-dot" />触感 <span aria-hidden="true">{haptics ? "开" : "关"}</span>
             </button>
@@ -1303,7 +1496,7 @@ function HomeView({
             {recentDances.length ? (
               <div className="dance-records">
                 {recentDances.map((d) => (
-                  <DanceRecLine key={d.id} d={d} onEdit={() => openSheet({ kind: "dance", editDance: d })} />
+                  <DanceRecLine key={d.id} d={d} onEdit={() => openSheet({ kind: "dance", editDance: d })} onOpenDetail={onOpenDance} />
                 ))}
               </div>
             ) : null}
@@ -1396,6 +1589,9 @@ function MapView({
   setSelectedCity,
   openSheet,
   showToast,
+  focusShopId,
+  onClearFocus,
+  onOpenPhoto,
 }: {
   data: State;
   provInfo: (key: string) => ProvInfo;
@@ -1405,6 +1601,9 @@ function MapView({
   setSelectedCity: (c: string) => void;
   openSheet: (s: Sheet) => void;
   showToast: (m: string) => void;
+  focusShopId: number | null;
+  onClearFocus: () => void;
+  onOpenPhoto: (urls: string[], index: number, title?: string) => void;
 }) {
   const queryClient = useQueryClient();
   const [openShopId, setOpenShopId] = useState<number | null>(null);
@@ -1412,12 +1611,45 @@ function MapView({
   const provAreaRef = useRef<HTMLDivElement>(null);
   const cityChipsRef = useRef<HTMLDivElement>(null);
   const fadeTimer = useRef<number | null>(null);
+  const [filterKeyword, setFilterKeyword] = useState("");
+  const [filterType, setFilterType] = useState<"全部" | "已吃" | "想吃">("全部");
+  const [filterStar, setFilterStar] = useState<"全部" | "4★+" | "5★">("全部");
 
   useEffect(() => {
     return () => {
       if (fadeTimer.current) window.clearTimeout(fadeTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (focusShopId == null) return;
+    setFilterKeyword("");
+    setFilterType("全部");
+    setFilterStar("全部");
+    setOpenShopId(focusShopId);
+    onClearFocus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusShopId]);
+
+  const keyword = filterKeyword.trim().toLowerCase();
+  const isFiltering = keyword.length > 0 || filterType !== "全部" || filterStar !== "全部";
+  const matchShop = (s: Shop) => {
+    if (filterType === "想吃") return false;
+    if (filterStar === "4★+" && s.stars < 4) return false;
+    if (filterStar === "5★" && s.stars < 5) return false;
+    if (!keyword) return true;
+    const hay = [s.name, s.city, s.address ?? "", s.note ?? "", ...(s.dishes ?? [])].join(" ").toLowerCase();
+    return hay.includes(keyword);
+  };
+  const matchWish = (w: Wish) => {
+    if (filterType === "已吃") return false;
+    if (filterStar !== "全部") return false;
+    if (!keyword) return true;
+    const hay = [w.name, w.city, w.address ?? "", w.note ?? ""].join(" ").toLowerCase();
+    return hay.includes(keyword);
+  };
+  const filteredShops = useMemo(() => data.shops.filter(matchShop), [data.shops, keyword, filterType, filterStar]);
+  const filteredWishes = useMemo(() => data.wishlist.filter(matchWish), [data.wishlist, keyword, filterType, filterStar]);
 
   const deleteShopMutation = useMutation({
     mutationFn: (id: number) => api.deleteShop({ id }),
@@ -1440,6 +1672,9 @@ function MapView({
     return byCity ?? CITY_PROV[normCity(w.city)] ?? null;
   };
 
+  const cityBlockWishes = (city: string) =>
+    filteredWishes.filter((w) => wishProvOf(w) === selectedProv && cityOf({ city: w.city, prov: selectedProv }) === city);
+
   const litProvs = useMemo(() => {
     const seen: string[] = [];
     for (const s of data.shops) if (!seen.includes(s.prov)) seen.push(s.prov);
@@ -1455,7 +1690,7 @@ function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [litProvs, data.wishlist, data.shops]);
 
-  const shopsOfCity = (city: string) => data.shops.filter((s) => s.prov === selectedProv && cityOf(s) === city);
+  const shopsOfCity = (city: string) => filteredShops.filter((s) => s.prov === selectedProv && cityOf(s) === city);
   const citiesOfProv = (key: string) => {
     const out: string[] = [];
     for (const s of data.shops) {
@@ -1509,8 +1744,139 @@ function MapView({
     if (scroll) cityChipsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
+  const renderShopItem = (s: Shop) => (
+    <div key={s.id} className="shop-item">
+      <div className="shop-summary">
+        <button
+          type="button"
+          className="shop-row"
+          aria-label={`${s.name}，点开看小细节`}
+          aria-expanded={openShopId === s.id}
+          onClick={() => setOpenShopId(openShopId === s.id ? null : s.id)}
+        >
+          <img src={CAT_MAP.get(s.cat)?.img ?? CAT_MAP.get("other")!.img} alt="" />
+          <span className="shop-main">
+            <span className="shop-name">
+              {s.name}
+              {s.isSeed ? <SeedTag /> : null}
+            </span>
+            <span className="shop-cat" style={{ display: "block" }}>
+              {CAT_MAP.get(s.cat)?.name ?? "其他"} · {s.city}
+            </span>
+          </span>
+          <span className="shop-right">
+            <span className="shop-stars" aria-label={`${s.stars} 星`}>
+              <Stars n={s.stars} />
+            </span>
+            <span className="shop-date" style={{ display: "block" }}>
+              {fmtMD(s.date)}
+            </span>
+          </span>
+        </button>
+        <div className="row-actions">
+          <MapPin query={s.name} city={s.city} address={s.address} />
+          <DeleteAct label={`删除${s.name}`} onDelete={() => deleteShopMutation.mutate(s.id)} />
+        </div>
+      </div>
+      {openShopId === s.id ? (
+        <div className="shop-detail" style={{ display: "block" }}>
+          {fmtMD(s.date)}去 · {CAT_MAP.get(s.cat)?.name ?? "其他"}，记了 {s.stars} 颗星
+          {s.address ? ` · ${s.address}` : ""}
+          {s.note ? ` · ${s.note}` : ""}
+          {s.dishes && s.dishes.length > 0 ? (
+            <div className="dish-chips">
+              {s.dishes.map((d, i) => (
+                <span key={i} className="dish-chip">
+                  {d}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {s.photoUrls && s.photoUrls.length > 0 ? (
+            <div className="photo-grid">
+              {s.photoUrls.map((url, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="photo-grid-thumb"
+                  aria-label={`看${s.name}的第${i + 1}张照片`}
+                  onClick={() => onOpenPhoto(s.photoUrls, i, s.name)}
+                >
+                  <img src={url} alt="" />
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="shop-del">
+            <button
+              type="button"
+              className="shop-edit-btn"
+              aria-label={`编辑${s.name}的记录`}
+              onClick={() =>
+                openSheet({
+                  kind: "shop",
+                  title: "改一改",
+                  hint: "把记错的地方改过来就好。",
+                  editShop: s,
+                })
+              }
+            >
+              编辑
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  const renderWishItem = (w: Wish) => (
+    <div key={`w-${w.id}`} className="shop-item wish-shop">
+      <div className="shop-row" style={{ cursor: "default" }}>
+        <img className="wish-pin-ic" src={wishPin} alt="" />
+        <div className="shop-main">
+          <div className="shop-name">
+            {w.name}
+            <span className="wish-tag">想吃</span>
+            {w.isSeed ? <SeedTag /> : null}
+          </div>
+          <div className="shop-cat">
+            还没吃 · {w.city}
+            {w.address ? ` · ${w.address}` : ""}
+            {w.note ? ` · ${w.note}` : ""}
+          </div>
+        </div>
+        <div className="row-actions">
+          <button
+            type="button"
+            className="wish-eat"
+            aria-label={`把${w.name}记成吃过了`}
+            onClick={() =>
+              openSheet({
+                kind: "shop",
+                title: "吃过了 · 记下来",
+                hint: "店名和城市给你填好啦，补上星星就齐。",
+                wish: w,
+                name: w.name,
+                city: w.city,
+                note: w.note,
+              })
+            }
+          >
+            吃过了
+          </button>
+          <MapPin query={w.name} city={w.city} address={w.address} />
+          <EditAct
+            label={`编辑想吃的${w.name}`}
+            onEdit={() => openSheet({ kind: "wish", editWish: w })}
+          />
+          <DeleteAct label={`删除想吃的${w.name}`} onDelete={() => deleteWishMutation.mutate(w.id)} />
+        </div>
+      </div>
+    </div>
+  );
+
   const cityBlock = (city: string, withTitle: boolean) => {
-    const wishes = data.wishlist.filter((w) => wishProvOf(w) === selectedProv && cityOf({ city: w.city, prov: selectedProv }) === city);
+    const wishes = cityBlockWishes(city);
     const shopList = shopsOfCity(city);
     return (
       <div key={city}>
@@ -1527,112 +1893,8 @@ function MapView({
             </span>
           </div>
         ) : null}
-        {shopList.map((s) => (
-          <div key={s.id} className="shop-item">
-            <div className="shop-summary">
-              <button
-                type="button"
-                className="shop-row"
-                aria-label={`${s.name}，点开看小细节`}
-                aria-expanded={openShopId === s.id}
-                onClick={() => setOpenShopId(openShopId === s.id ? null : s.id)}
-              >
-                <img src={CAT_MAP.get(s.cat)?.img ?? CAT_MAP.get("other")!.img} alt="" />
-                <span className="shop-main">
-                  <span className="shop-name">
-                    {s.name}
-                    {s.isSeed ? <SeedTag /> : null}
-                  </span>
-                  <span className="shop-cat" style={{ display: "block" }}>
-                    {CAT_MAP.get(s.cat)?.name ?? "其他"} · {s.city}
-                  </span>
-                </span>
-                <span className="shop-right">
-                  <span className="shop-stars" aria-label={`${s.stars} 星`}>
-                    <Stars n={s.stars} />
-                  </span>
-                  <span className="shop-date" style={{ display: "block" }}>
-                    {fmtMD(s.date)}
-                  </span>
-                </span>
-              </button>
-              <div className="row-actions">
-                <MapPin query={s.name} city={s.city} address={s.address} />
-                <DeleteAct label={`删除${s.name}`} onDelete={() => deleteShopMutation.mutate(s.id)} />
-              </div>
-            </div>
-            {openShopId === s.id ? (
-              <div className="shop-detail" style={{ display: "block" }}>
-                {fmtMD(s.date)}去 · {CAT_MAP.get(s.cat)?.name ?? "其他"}，记了 {s.stars} 颗星
-                {s.address ? ` · ${s.address}` : ""}
-                {s.note ? ` · ${s.note}` : ""}
-                {s.photoUrl ? <img className="shop-photo" src={s.photoUrl} alt={`${s.name}的照片`} /> : null}
-                <div className="shop-del">
-                  <button
-                    type="button"
-                    className="shop-edit-btn"
-                    aria-label={`编辑${s.name}的记录`}
-                    onClick={() =>
-                      openSheet({
-                        kind: "shop",
-                        title: "改一改",
-                        hint: "把记错的地方改过来就好。",
-                        editShop: s,
-                      })
-                    }
-                  >
-                    编辑
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ))}
-        {wishes.map((w) => (
-          <div key={`w-${w.id}`} className="shop-item wish-shop">
-            <div className="shop-row" style={{ cursor: "default" }}>
-              <img className="wish-pin-ic" src={wishPin} alt="" />
-              <div className="shop-main">
-                <div className="shop-name">
-                  {w.name}
-                  <span className="wish-tag">想吃</span>
-                  {w.isSeed ? <SeedTag /> : null}
-                </div>
-                <div className="shop-cat">
-                  还没吃 · {w.city}
-                  {w.address ? ` · ${w.address}` : ""}
-                  {w.note ? ` · ${w.note}` : ""}
-                </div>
-              </div>
-              <div className="row-actions">
-                <button
-                  type="button"
-                  className="wish-eat"
-                  aria-label={`把${w.name}记成吃过了`}
-                  onClick={() =>
-                    openSheet({
-                      kind: "shop",
-                      title: "吃过了 · 记下来",
-                      hint: "店名和城市给你填好啦，补上星星就齐。",
-                      wish: w,
-                      name: w.name,
-                      city: w.city,
-                      note: w.note,
-                    })
-                  }
-                >
-                  吃过了
-                </button>
-                <MapPin query={w.name} city={w.city} address={w.address} />
-                <EditAct
-                  label={`编辑想吃的${w.name}`}
-                  onEdit={() => openSheet({ kind: "wish", editWish: w })}
-                />
-                <DeleteAct label={`删除想吃的${w.name}`} onDelete={() => deleteWishMutation.mutate(w.id)} />
-              </div>
-            </div>
-          </div>
-        ))}
+        {shopList.map(renderShopItem)}
+        {wishes.map(renderWishItem)}
       </div>
     );
   };
@@ -1698,6 +1960,49 @@ function MapView({
         })}
       </div>
 
+      <div className="view-filter-bar">
+        <div className="view-filter-search">
+          <input
+            type="search"
+            aria-label="筛选地图记录"
+            placeholder="搜店名 / 菜品 / 城市 / 地址 / 备注"
+            value={filterKeyword}
+            onChange={(e) => setFilterKeyword(e.target.value)}
+          />
+          {filterKeyword ? (
+            <button type="button" className="view-filter-clear" aria-label="清空" onClick={() => setFilterKeyword("")}>
+              ×
+            </button>
+          ) : null}
+        </div>
+        <div className="view-filter-pills" role="group" aria-label="按类型筛选">
+          {(["全部", "已吃", "想吃"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              className="view-filter-pill"
+              aria-pressed={filterType === t}
+              onClick={() => setFilterType(t)}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        <div className="view-filter-pills" role="group" aria-label="按星级筛选">
+          {(["全部", "4★+", "5★"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              className="view-filter-pill"
+              aria-pressed={filterStar === t}
+              onClick={() => setFilterStar(t)}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className={`prov-area${provFading ? " fading" : ""}`} ref={provAreaRef}>
         <button
           type="button"
@@ -1710,65 +2015,91 @@ function MapView({
         >
           ＋ 记一家新店
         </button>
-        <div className="prov-head">
-          <div><span className="prov-name hand">{sel.full}</span><span className="prov-hint">点上面的省，可以换着看</span></div>
-          <CatSticker cat="peek" img={catPeek} label="摸摸探头的小三花" />
-        </div>
-        <ZoomableMap className="map-stage prov-stage compact-pins" province={selectedProv} key={selectedProv}>
-          {sel.map ? (
-            <img className="map-base-img" src={sel.map} alt={`${sel.full}手绘地图`} />
-          ) : (
-            <div className="prov-placeholder">
-              <img src={orangeWhole} alt="" />
-              <p>{sel.short}的地图还没画好，画好了就接进来</p>
+        {isFiltering ? (
+          <div>
+            {filteredShops.length === 0 && filteredWishes.length === 0 ? (
+              <p className="view-filter-empty-hint">没有匹配的店，换个关键词或筛选条件试试。</p>
+            ) : (
+              <>
+                <div className="shop-group-title hand">
+                  筛选结果
+                  <span className="cnt">
+                    {[
+                      filteredShops.length ? `${filteredShops.length} 家吃过` : "",
+                      filteredWishes.length ? `${filteredWishes.length} 家想吃` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </div>
+                {filteredShops.map(renderShopItem)}
+                {filteredWishes.map(renderWishItem)}
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="prov-head">
+              <div><span className="prov-name hand">{sel.full}</span><span className="prov-hint">点上面的省，可以换着看</span></div>
+              <CatSticker cat="peek" img={catPeek} label="摸摸探头的小三花" />
             </div>
-          )}
-          {sel.map && posTable
-            ? selCities.map((name) => {
-                const pos = posTable[name];
-                if (!pos) return null;
-                const lit = shopsOfCity(name).length > 0;
+            <ZoomableMap className="map-stage prov-stage compact-pins" province={selectedProv} key={selectedProv}>
+              {sel.map ? (
+                <img className="map-base-img" src={sel.map} alt={`${sel.full}手绘地图`} />
+              ) : (
+                <div className="prov-placeholder">
+                  <img src={orangeWhole} alt="" />
+                  <p>{sel.short}的地图还没画好，画好了就接进来</p>
+                </div>
+              )}
+              {sel.map && posTable
+                ? selCities.map((name) => {
+                    const pos = posTable[name];
+                    if (!pos) return null;
+                    const lit = shopsOfCity(name).length > 0;
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        className={`city-pin-btn${shownCity === name ? " sel" : ""}`}
+                        style={{ left: `${pos[0]}%`, top: `${pos[1]}%` }}
+                        aria-label={`${name}${lit ? "（已点亮）" : "（想吃，还没吃）"}`}
+                        onClick={() => selectCity(name, true)}
+                      >
+                        <img src={pinLit} alt="" className={lit ? undefined : "pin-unlit-img"} />
+                      </button>
+                    );
+                  })
+                : null}
+            </ZoomableMap>
+            <div className="city-chips" ref={cityChipsRef} role="group" aria-label="按城市筛选">
+              {["全部", ...selCities].map((name) => {
+                const wishOnly = name !== "全部" && shopsOfCity(name).length === 0 && wishCitiesOfProv(selectedProv).includes(name);
                 return (
                   <button
                     key={name}
                     type="button"
-                    className={`city-pin-btn${shownCity === name ? " sel" : ""}`}
-                    style={{ left: `${pos[0]}%`, top: `${pos[1]}%` }}
-                    aria-label={`${name}${lit ? "（已点亮）" : "（想吃，还没吃）"}`}
-                    onClick={() => selectCity(name, true)}
+                    className={`city-chip${shownCity === name ? " on" : ""}`}
+                    aria-pressed={shownCity === name}
+                    onClick={() => selectCity(name)}
                   >
-                    <img src={pinLit} alt="" className={lit ? undefined : "pin-unlit-img"} />
+                  {name || "待确认城市"}
+                    {wishOnly ? <span className="chip-tag">想吃</span> : null}
                   </button>
                 );
-              })
-            : null}
-        </ZoomableMap>
-        <div className="city-chips" ref={cityChipsRef} role="group" aria-label="按城市筛选">
-          {["全部", ...selCities].map((name) => {
-            const wishOnly = name !== "全部" && shopsOfCity(name).length === 0 && wishCitiesOfProv(selectedProv).includes(name);
-            return (
-              <button
-                key={name}
-                type="button"
-                className={`city-chip${shownCity === name ? " on" : ""}`}
-                aria-pressed={shownCity === name}
-                onClick={() => selectCity(name)}
-              >
-              {name || "待确认城市"}
-                {wishOnly ? <span className="chip-tag">想吃</span> : null}
-              </button>
-            );
-          })}
-        </div>
-        <div>
-          {selCities.length === 0 ? (
-            <p className="want-empty">这个省还没记过店，点上面「＋ 记一家新店」记第一家吧。</p>
-          ) : shownCity === "全部" ? (
-            selCities.map((city) => cityBlock(city, true))
-          ) : (
-            cityBlock(shownCity, false)
-          )}
-        </div>
+              })}
+            </div>
+            <div>
+              {selCities.length === 0 ? (
+                <p className="want-empty">这个省还没记过店，点上面「＋ 记一家新店」记第一家吧。</p>
+              ) : shownCity === "全部" ? (
+                selCities.map((city) => cityBlock(city, true))
+              ) : (
+                cityBlock(shownCity, false)
+              )}
+            </div>
+          </>
+        )}
       </div>
       <p className="foot-note hand">一个地方一个地方，慢慢点亮。</p>
     </div>
@@ -1823,6 +2154,28 @@ function TimelineView({
   }, [data]);
 
   const [tlExpanded, setTlExpanded] = useState(false);
+  const [tlKeyword, setTlKeyword] = useState("");
+  const [tlType, setTlType] = useState<"all" | "eat" | "dance" | "moodcard">("all");
+  const tlQuery = tlKeyword.trim().toLowerCase();
+  const isFilteringTl = tlQuery.length > 0 || tlType !== "all";
+  const filteredEntries = useMemo(() => {
+    if (!isFilteringTl) return entries;
+    return entries.filter((e) => {
+      if (tlType === "eat" && e.kind !== "eat") return false;
+      if (tlType === "dance" && e.kind !== "dance") return false;
+      if (tlType === "moodcard" && e.kind !== "card" && e.kind !== "mood") return false;
+      if (!tlQuery) return true;
+      const parts =
+        e.kind === "eat"
+          ? [e.shop.name, e.shop.city, e.shop.address, e.shop.note, ...(e.shop.dishes ?? [])]
+          : e.kind === "dance"
+            ? [e.dance.studio, e.dance.style, e.dance.city, e.dance.address, e.dance.note, e.dance.timeText]
+            : e.kind === "card"
+              ? [e.card.name, ...(e.card.tags ?? []), e.card.moodWord]
+              : [e.mood.word, e.mood.note];
+      return parts.filter(Boolean).join(" ").toLowerCase().includes(tlQuery);
+    });
+  }, [entries, isFilteringTl, tlType, tlQuery]);
   const now = new Date();
   const year = now.getFullYear();
   const today = todayIso();
@@ -1903,7 +2256,7 @@ function TimelineView({
 
   const monthGroups = useMemo(() => {
     const groups: { key: string; y: number; m: number; list: TlEntry[] }[] = [];
-    for (const e of entries) {
+    for (const e of filteredEntries) {
       const dt = parseIso(e.iso);
       const key = `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}`;
       const tail = groups[groups.length - 1];
@@ -1911,7 +2264,7 @@ function TimelineView({
       else groups.push({ key, y: dt.getFullYear(), m: dt.getMonth() + 1, list: [e] });
     }
     return groups;
-  }, [entries]);
+  }, [filteredEntries]);
 
   const monthSum = (list: TlEntry[]) => {
     const eat = list.filter((e) => e.kind === "eat").length;
@@ -1926,9 +2279,12 @@ function TimelineView({
 
   // 默认只露最近几个月，其余折叠在展开区里；折叠只影响露出的组数，
   // 同一个月永远只在一个地方整组出现，不会被从中间切开。
+  // 搜索或类型筛选时全部展开展示，不把命中的老月份藏起来。
   const previewGroups: typeof monthGroups = [];
   const moreGroups: typeof monthGroups = [];
-  {
+  if (isFilteringTl) {
+    previewGroups.push(...monthGroups);
+  } else {
     let shown = 0;
     for (const g of monthGroups) {
       if (shown < TL_PREVIEW) {
@@ -1940,7 +2296,7 @@ function TimelineView({
     }
   }
   const shownCount = previewGroups.reduce((a, g) => a + g.list.length, 0);
-  const moreCount = entries.length - shownCount;
+  const moreCount = filteredEntries.length - shownCount;
 
   const renderMonthGroup = (g: (typeof monthGroups)[number]) => (
     <div key={g.key} className="tl-month-block">
@@ -2134,6 +2490,40 @@ function TimelineView({
 
       <section aria-label="日子流水" className="tl-stream">
         <img className="section-art art-timeline" src={girlCatOrange} alt="" />
+        <div className="view-filter-bar">
+          <div className="view-filter-search">
+            <input
+              type="search"
+              aria-label="筛选时间线记录"
+              placeholder="搜店名 / 菜品 / 舞房 / 卡片 / 心情…"
+              value={tlKeyword}
+              onChange={(e) => setTlKeyword(e.target.value)}
+            />
+            {tlKeyword ? (
+              <button type="button" className="view-filter-clear" aria-label="清空" onClick={() => setTlKeyword("")}>
+                ×
+              </button>
+            ) : null}
+          </div>
+          <div className="view-filter-pills" role="group" aria-label="按记录类型筛选">
+            {([
+              ["all", "全部"],
+              ["eat", "吃一顿"],
+              ["dance", "跳舞"],
+              ["moodcard", "心情·卡片"],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="view-filter-pill"
+                aria-pressed={tlType === key}
+                onClick={() => setTlType(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         {entries.length === 0 ? (
           <div className="tl-empty-state">
             <img className="tl-empty-img" src={tlEmpty} alt="小姐姐坐在打开的相册旁" />
@@ -2143,6 +2533,8 @@ function TimelineView({
               日子慢慢过，总会攒起来的。
             </p>
           </div>
+        ) : filteredEntries.length === 0 ? (
+          <p className="view-filter-empty-hint">没找到匹配的记录，换个关键词或分类试试。</p>
         ) : (
           <>
             {previewGroups.map(renderMonthGroup)}
@@ -2177,13 +2569,17 @@ function DanceView({
   openSheet,
   showToast,
   focusIso,
+  onOpenDance,
 }: {
   data: State;
   openSheet: (s: Sheet) => void;
   showToast: (m: string) => void;
   focusIso: string | null;
+  onOpenDance: (d: Dance) => void;
 }) {
   const haptic = useContext(HapticContext);
+  const [filterKeyword, setFilterKeyword] = useState("");
+  const [filterStyle, setFilterStyle] = useState("全部");
   const queryClient = useQueryClient();
   const recentWeeks = useMemo(() => buildWeeks(data.dances, 8), [data.dances]);
   const archivedFocus = focusIso && focusIso < recentWeeks[0]!.start ? focusIso : null;
@@ -2220,6 +2616,22 @@ function DanceView({
   end.setDate(end.getDate() + 7);
   const rangeEnd = isoOf(end);
   const inRange = data.dances.filter((d) => d.date >= rangeStart && d.date < rangeEnd);
+  const danceStyles = useMemo(() => {
+    const out: string[] = [];
+    for (const d of data.dances) if (d.style && !out.includes(d.style)) out.push(d.style);
+    return out;
+  }, [data.dances]);
+  const danceQuery = filterKeyword.trim().toLowerCase();
+  const isFilteringDance = danceQuery.length > 0 || filterStyle !== "全部";
+  const filteredDances = useMemo(() => {
+    const base = isFilteringDance ? data.dances : inRange;
+    if (!isFilteringDance) return base;
+    return base.filter((d) => {
+      if (filterStyle !== "全部" && d.style !== filterStyle) return false;
+      if (!danceQuery) return true;
+      return [d.studio, d.style, d.city, d.address, d.note, d.timeText].filter(Boolean).join(" ").toLowerCase().includes(danceQuery);
+    });
+  }, [isFilteringDance, data.dances, inRange, filterStyle, danceQuery]);
   const totalMinutes = inRange.reduce((a, d) => a + d.minutes, 0);
   const totalHours = totalMinutes / 60;
   const toggleCalendar = () => {
@@ -2278,13 +2690,55 @@ function DanceView({
           <SecHead title="跳舞记录" />
           <CatSticker cat="stretch" img={catStretch} label="摸摸伸懒腰的小奶牛猫" />
         </div>
+        <div className="view-filter-bar">
+          <div className="view-filter-search">
+            <input
+              type="search"
+              aria-label="筛选跳舞记录"
+              placeholder="搜舞房 / 舞种 / 城市 / 地址 / 备注…"
+              value={filterKeyword}
+              onChange={(e) => setFilterKeyword(e.target.value)}
+            />
+            {filterKeyword ? (
+              <button type="button" className="view-filter-clear" aria-label="清空" onClick={() => setFilterKeyword("")}>
+                ×
+              </button>
+            ) : null}
+          </div>
+          {danceStyles.length > 0 ? (
+            <div className="view-filter-pills" role="group" aria-label="按舞种筛选">
+              {["全部", ...danceStyles].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className="view-filter-pill"
+                  aria-pressed={filterStyle === s}
+                  onClick={() => setFilterStyle(s)}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
         <div className="heat-card">
-          {inRange.length === 0 ? (
-            <p className="want-empty">还没有跳舞记录，跳完回来记一笔吧。</p>
+          {filteredDances.length === 0 ? (
+            isFilteringDance ? (
+              <p className="view-filter-empty-hint">没找到匹配的跳舞记录，换个关键词或舞种试试。</p>
+            ) : (
+              <p className="want-empty">还没有跳舞记录，跳完回来记一笔吧。</p>
+            )
           ) : (
             <div className="dance-records plain">
-              {inRange.map((d) => (
-                <DanceRecLine key={d.id} d={d} seedTag onEdit={() => openSheet({ kind: "dance", editDance: d })} onDelete={() => deleteDanceMutation.mutate(d.id)} />
+              {filteredDances.map((d) => (
+                <DanceRecLine
+                  key={d.id}
+                  d={d}
+                  seedTag
+                  onEdit={() => openSheet({ kind: "dance", editDance: d })}
+                  onDelete={() => deleteDanceMutation.mutate(d.id)}
+                  onOpenDetail={onOpenDance}
+                />
               ))}
             </div>
           )}
@@ -2340,6 +2794,85 @@ async function fileToPhoto(file: File): Promise<{ b64: string; type: string; pre
   return { b64: url.split(",")[1] ?? "", type: "image/jpeg", preview: url };
 }
 
+type DraftPhoto = { b64: string; type: string; preview: string };
+const MAX_FORM_PHOTOS = 6;
+const MAX_FORM_DISHES = 12;
+
+function PhotoMultiPicker({
+  inputId,
+  keptPhotos,
+  newPhotos,
+  onRemoveKept,
+  onRemoveNew,
+  onAddPhotos,
+  showToast,
+}: {
+  inputId: string;
+  keptPhotos: string[];
+  newPhotos: DraftPhoto[];
+  onRemoveKept: (index: number) => void;
+  onRemoveNew: (index: number) => void;
+  onAddPhotos: (added: DraftPhoto[]) => void;
+  showToast: (m: string) => void;
+}) {
+  const total = keptPhotos.length + newPhotos.length;
+  const remaining = Math.max(0, MAX_FORM_PHOTOS - total);
+  return (
+    <div className="photo-grid">
+      {keptPhotos.map((url, i) => (
+        <div key={`k-${i}-${url}`} className="photo-grid-thumb">
+          <img src={url} alt={`已保存的第${i + 1}张照片`} />
+          <button
+            type="button"
+            className="photo-grid-remove"
+            aria-label={`去掉第${i + 1}张照片`}
+            onClick={() => onRemoveKept(i)}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      {newPhotos.map((p, i) => (
+        <div key={`n-${i}`} className="photo-grid-thumb">
+          <img src={p.preview} alt={`新选的第${i + 1}张照片预览`} />
+          <button
+            type="button"
+            className="photo-grid-remove"
+            aria-label={`去掉新选的第${i + 1}张照片`}
+            onClick={() => onRemoveNew(i)}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+      {remaining > 0 ? (
+        <label className="photo-grid-thumb add" htmlFor={inputId} aria-label={`添加照片，还能选${remaining}张`}>
+          ＋
+          <input
+            id={inputId}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []).slice(0, remaining);
+              e.target.value = "";
+              if (files.length === 0) return;
+              void Promise.allSettled(files.map(fileToPhoto)).then((results) => {
+                const ok = results
+                  .filter((r): r is PromiseFulfilledResult<DraftPhoto> => r.status === "fulfilled")
+                  .map((r) => r.value);
+                if (ok.length < results.length) showToast("有照片读不出来，已跳过");
+                if (ok.length > 0) onAddPhotos(ok);
+              });
+            }}
+          />
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
 function ShopForm({
   data,
   title,
@@ -2385,13 +2918,23 @@ function ShopForm({
   const [cat, setCat] = useState(editShop?.cat ?? "milktea");
   const [date, setDate] = useState(editShop?.date ?? todayIso());
   const [note, setNote] = useState(editShop?.note ?? initNote ?? "");
-  const [photo, setPhoto] = useState<{ b64: string; type: string; preview: string } | null>(null);
-  const [removePhoto, setRemovePhoto] = useState(false);
+  const [dishes, setDishes] = useState<string[]>(() => editShop?.dishes ?? []);
+  const [dishDraft, setDishDraft] = useState("");
+  const [keptPhotos, setKeptPhotos] = useState<string[]>(() => editShop?.photoUrls ?? []);
+  const [newPhotos, setNewPhotos] = useState<DraftPhoto[]>([]);
   const [needProv, setNeedProv] = useState(false);
   const [customProvName, setCustomProvName] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const initialDishes = editShop?.dishes ?? [];
+    const dishesDirty =
+      dishes.length !== initialDishes.length || dishes.some((d, i) => d !== initialDishes[i]);
+    const initialPhotos = editShop?.photoUrls ?? [];
+    const photosDirty =
+      keptPhotos.length !== initialPhotos.length ||
+      keptPhotos.some((u, i) => u !== initialPhotos[i]) ||
+      newPhotos.length > 0;
     setDirty(
       placeDirty ||
         stars !== (editShop?.stars ?? 0) ||
@@ -2399,11 +2942,11 @@ function ShopForm({
         date !== (editShop?.date ?? todayIso()) ||
         note.trim() !== (editShop?.note ?? initNote ?? "").trim() ||
         Boolean(customProvName.trim()) ||
-        photo !== null ||
-        removePhoto,
+        dishesDirty ||
+        photosDirty,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placeDirty, stars, cat, date, note, customProvName, photo, removePhoto]);
+  }, [placeDirty, stars, cat, date, note, customProvName, dishes, keptPhotos, newPhotos]);
 
   const knownCities = useMemo(() => {
     const out: string[] = [];
@@ -2444,6 +2987,7 @@ function ShopForm({
   const saving = addShopMutation.isPending || updateShopMutation.isPending;
 
   const saveWithProv = async (provKey: string) => {
+    const uploaded = newPhotos.map((p) => ({ base64: p.b64, type: p.type }));
     if (editShop) {
       updateShopMutation.mutate({
         id: editShop.id,
@@ -2455,9 +2999,9 @@ function ShopForm({
         stars,
         date,
         note: note.trim(),
-        photoBase64: photo?.b64,
-        photoType: photo?.type,
-        removePhoto,
+        dishes,
+        keptPhotoUrls: keptPhotos,
+        newPhotos: uploaded,
       });
       return;
     }
@@ -2470,8 +3014,8 @@ function ShopForm({
       stars,
       date,
       note: note.trim(),
-      photoBase64: photo?.b64,
-      photoType: photo?.type,
+      dishes,
+      photos: uploaded,
       wishId: wish?.id,
     });
   };
@@ -2535,7 +3079,7 @@ function ShopForm({
         aria-expanded={moreOpen}
         onClick={() => setMoreOpen((v) => !v)}
       >
-        更多：品类、日期、照片 <span className="chev">▾</span>
+        更多：品类、菜品、照片 <span className="chev">▾</span>
       </button>
       {moreOpen ? (
         <div>
@@ -2574,51 +3118,68 @@ function ShopForm({
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
-          <span className="f-label">照片（可选）</span>
-          <div className="photo-row">
-            <label className="photo-pick" htmlFor="fPhoto">
-              {editShop?.photoUrl && !photo && !removePhoto ? "换一张照片" : "选一张照片"}
-            </label>
-            <input
-              id="fPhoto"
-              type="file"
-              accept="image/*"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                fileToPhoto(f)
-                  .then((p) => {
-                    setPhoto(p);
-                    setRemovePhoto(false);
-                  })
-                  .catch(() => showToast("这张照片读不出来，先跳过它吧"));
-              }}
-            />
-            {photo ? (
-              <>
-                <img className="photo-preview" src={photo.preview} alt="选好的照片预览" />
-                <button
-                  type="button"
-                  className="photo-clear"
-                  onClick={() => setPhoto(null)}
-                >
-                  去掉照片
-                </button>
-              </>
-            ) : editShop?.photoUrl && !removePhoto ? (
-              <>
-                <img className="photo-preview" src={editShop.photoUrl} alt="已保存的照片" />
-                <button
-                  type="button"
-                  className="photo-clear"
-                  onClick={() => setRemovePhoto(true)}
-                >
-                  去掉照片
-                </button>
-              </>
-            ) : null}
-          </div>
+          <span className="f-label">推荐菜（最多 {MAX_FORM_DISHES} 道）</span>
+          {dishes.length > 0 ? (
+            <div className="dish-chips">
+              {dishes.map((d, i) => (
+                <span key={`${i}-${d}`} className="dish-chip">
+                  {d}
+                  <button
+                    type="button"
+                    aria-label={`删掉${d}`}
+                    onClick={() => setDishes((prev) => prev.filter((_, idx) => idx !== i))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {dishes.length < MAX_FORM_DISHES ? (
+            <div className="dish-input-row">
+              <input
+                id="fDishes"
+                type="text"
+                placeholder="记一道喜欢的菜，回车或点右边添加"
+                value={dishDraft}
+                onChange={(e) => setDishDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const v = dishDraft.trim().slice(0, 30);
+                    if (v && dishes.length < MAX_FORM_DISHES) {
+                      setDishes((prev) => [...prev, v]);
+                      setDishDraft("");
+                    }
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="dish-chip dish-chip-add"
+                onClick={() => {
+                  const v = dishDraft.trim().slice(0, 30);
+                  if (!v) return;
+                  if (dishes.length < MAX_FORM_DISHES) {
+                    setDishes((prev) => [...prev, v]);
+                    setDishDraft("");
+                  }
+                }}
+              >
+                ＋ 加一道菜
+              </button>
+            </div>
+          ) : null}
+          <span className="f-label">美食照片（可选，点详情才看，最多 {MAX_FORM_PHOTOS} 张）</span>
+          <PhotoMultiPicker
+            inputId="fPhotos"
+            keptPhotos={keptPhotos}
+            newPhotos={newPhotos}
+            onRemoveKept={(i) => setKeptPhotos((prev) => prev.filter((_, idx) => idx !== i))}
+            onRemoveNew={(i) => setNewPhotos((prev) => prev.filter((_, idx) => idx !== i))}
+            onAddPhotos={(added) => setNewPhotos((prev) => [...prev, ...added].slice(0, MAX_FORM_PHOTOS - keptPhotos.length))}
+            showToast={showToast}
+          />
         </div>
       ) : null}
 
@@ -2878,13 +3439,27 @@ function DanceForm({
   const [date, setDate] = useState(initialDate);
   const [timeText, setTimeText] = useState(editDance?.timeText ?? "");
   const [note, setNote] = useState(editDance?.note ?? "");
+  const [keptPhotos, setKeptPhotos] = useState<string[]>(() => editDance?.photoUrls ?? []);
+  const [newPhotos, setNewPhotos] = useState<DraftPhoto[]>([]);
   const [moreOpen, setMoreOpen] = useState(!!editDance);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDirty(placeDirty || style !== (editDance?.style || defaultDanceStyle) || minutes !== (editDance?.minutes ?? defaultDanceMinutes) ||
-      date !== initialDate || timeText.trim() !== (editDance?.timeText ?? "").trim() || note.trim() !== (editDance?.note ?? "").trim());
-  }, [placeDirty, style, minutes, date, initialDate, timeText, note, setDirty, editDance]);
+    const initialPhotos = editDance?.photoUrls ?? [];
+    const photosDirty =
+      keptPhotos.length !== initialPhotos.length ||
+      keptPhotos.some((u, i) => u !== initialPhotos[i]) ||
+      newPhotos.length > 0;
+    setDirty(
+      placeDirty ||
+        style !== (editDance?.style || defaultDanceStyle) ||
+        minutes !== (editDance?.minutes ?? defaultDanceMinutes) ||
+        date !== initialDate ||
+        timeText.trim() !== (editDance?.timeText ?? "").trim() ||
+        note.trim() !== (editDance?.note ?? "").trim() ||
+        photosDirty,
+    );
+  }, [placeDirty, style, minutes, date, initialDate, timeText, note, keptPhotos, newPhotos, setDirty, editDance]);
 
   const studios = useMemo(
     () => [...new Set((state.data?.dances ?? []).map((d) => d.studio).filter(Boolean))].slice(0, 6),
@@ -2930,6 +3505,7 @@ function DanceForm({
           setError("城市填地级市，区和街道可以写进地址");
           return;
         }
+        const uploaded = newPhotos.map((p) => ({ base64: p.b64, type: p.type }));
         if (editDance) {
           updateMut.mutate({
             id: editDance.id,
@@ -2941,6 +3517,8 @@ function DanceForm({
             style,
             timeText: timeText.trim(),
             note: note.trim(),
+            keptPhotoUrls: keptPhotos,
+            newPhotos: uploaded,
           });
         } else {
           addMut.mutate({
@@ -2952,6 +3530,7 @@ function DanceForm({
             style,
             timeText: timeText.trim(),
             note: note.trim(),
+            photos: uploaded,
           });
         }
       }}
@@ -2995,7 +3574,7 @@ function DanceForm({
         aria-expanded={moreOpen}
         onClick={() => setMoreOpen((v) => !v)}
       >
-        更多：日期、时间、备注 <span className="chev">▾</span>
+        更多：日期、时间、照片 <span className="chev">▾</span>
       </button>
       {moreOpen ? (
         <div>
@@ -3022,6 +3601,16 @@ function DanceForm({
             placeholder="今天练了啥"
             value={note}
             onChange={(e) => setNote(e.target.value)}
+          />
+          <span className="f-label">练舞照片（可选，点详情才看，最多 {MAX_FORM_PHOTOS} 张）</span>
+          <PhotoMultiPicker
+            inputId="dPhotos"
+            keptPhotos={keptPhotos}
+            newPhotos={newPhotos}
+            onRemoveKept={(i) => setKeptPhotos((prev) => prev.filter((_, idx) => idx !== i))}
+            onRemoveNew={(i) => setNewPhotos((prev) => prev.filter((_, idx) => idx !== i))}
+            onAddPhotos={(added) => setNewPhotos((prev) => [...prev, ...added].slice(0, MAX_FORM_PHOTOS - keptPhotos.length))}
+            showToast={showToast}
           />
         </div>
       ) : null}

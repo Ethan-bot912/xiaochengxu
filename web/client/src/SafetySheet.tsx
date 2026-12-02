@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayerFocus } from "./useLayerFocus";
 import {
@@ -30,6 +30,7 @@ function formatBytes(bytes: number): string {
 // 这里只在文案里提示，具体阻断逻辑（比如判断当前是否通过 TestFlight/企业签等）
 // 未见原生端实现，等桥接对接后再核对。
 function SignCountdown({ status }: { status: SafetyStatus }) {
+  const expired = status.signDaysLeft <= 0;
   const urgent = status.signDaysLeft <= 2;
   const mildReminder = status.signDaysLeft >= 3 && status.signDaysLeft <= 7;
   return (
@@ -38,12 +39,79 @@ function SignCountdown({ status }: { status: SafetyStatus }) {
       <p className="sheet-hint">
         签名时间：{formatDateTime(status.signedAtMs)} · 到期：{formatDateTime(status.signExpiresAtMs)}
       </p>
-      {urgent ? (
+      {expired ? (
+        <p className="safety-warn safety-warn-critical" role="alert">
+          已到或超过 7 天，随时可能打不开，请立刻用 Xcode 覆盖安装，<strong>千万别卸载</strong>。
+        </p>
+      ) : urgent ? (
         <p className="safety-warn" role="alert">
           快到期啦，到期前记得用 Xcode 直接覆盖安装一遍，<strong>千万别先卸载</strong>，不然本地数据会丢。
         </p>
       ) : mildReminder ? (
         <p className="safety-hint-dim">重签请用 Xcode 覆盖安装，切勿先卸载</p>
+      ) : null}
+    </section>
+  );
+}
+
+function SignGuide({
+  status,
+  initialExpandGuide,
+}: {
+  status: SafetyStatus;
+  initialExpandGuide?: boolean;
+}) {
+  const autoExpand = status.signDaysLeft <= 2 || Boolean(initialExpandGuide);
+  const [expanded, setExpanded] = useState(autoExpand);
+  useEffect(() => {
+    if (autoExpand) setExpanded(true);
+  }, [autoExpand]);
+
+  return (
+    <section className="safety-block safety-guide" aria-label="重签说明与教程">
+      <button
+        type="button"
+        className="safety-guide-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <h3 className="hand">为什么每 7 天要重签 &amp; 操作教程</h3>
+        <span aria-hidden="true" className={`safety-guide-chevron ${expanded ? "open" : ""}`}>
+          ⌄
+        </span>
+      </button>
+      {expanded ? (
+        <div className="safety-guide-body">
+          <div className="safety-guide-item">
+            <h4>① 为什么要重签</h4>
+            <p>
+              苹果给个人免费签名只有 7 天有效期，果小橙的数据全部存在手机本地，没有云端同步。重签不会动你的数据，只是给「打开 App
+              的钥匙」续期而已。
+            </p>
+          </div>
+          <div className="safety-guide-item">
+            <h4>② 超时没重签会怎样</h4>
+            <p>
+              到期后图标可能点不开，或者提示「无法验证」「不再可用」。别慌，只要没卸载，数据都还好好地在手机里，用 Xcode
+              覆盖安装回去就能恢复正常打开。
+            </p>
+          </div>
+          <div className="safety-guide-item safety-guide-danger">
+            <h4>③ 绝对不能做的事</h4>
+            <p>❌ 千万别卸载 / 删除这个 App —— 会把本地的 SQLite 数据和所有照片永久清空，没法找回。</p>
+            <p>❌ 千万别换 Apple ID 或者改 Bundle ID 重新安装 —— 一样会变成一个新 App，读不到旧数据。</p>
+            <p>⚠️ 重签前建议先顺手点上面的「导出备份包(.zip)」，多一道保险。</p>
+          </div>
+          <div className="safety-guide-item">
+            <h4>④ Xcode 覆盖安装 4 步教程</h4>
+            <ol className="safety-guide-steps">
+              <li>用原来的 Xcode 项目，手机用数据线连上电脑，在 Xcode 顶部选中你的设备。</li>
+              <li>点左上角的运行 ▶ 按钮（或 Product → Run），等它编译。</li>
+              <li>Xcode 会直接把新签名的 App 覆盖装到手机上，等进度条走完。</li>
+              <li>装完直接点桌面图标打开，之前的记录、照片都原样还在。</li>
+            </ol>
+          </div>
+        </div>
       ) : null}
     </section>
   );
@@ -175,14 +243,75 @@ function ReminderSwitches({
   );
 }
 
+export function SignExpiryModal({
+  status,
+  covered,
+  onGoGuide,
+  onDismiss,
+}: {
+  status: SafetyStatus;
+  covered: boolean;
+  onGoGuide: () => void;
+  onDismiss: () => void;
+}) {
+  const primaryButton = useRef<HTMLButtonElement>(null);
+  const focus = useLayerFocus(covered, () => primaryButton.current);
+  const expired = status.signDaysLeft <= 0;
+
+  return (
+    <div
+      {...focus}
+      className="sheet sign-expiry-modal"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="签名即将到期提醒"
+      inert={covered}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          onDismiss();
+        }
+      }}
+    >
+      <div className="sign-expiry-card">
+        <div className="sign-expiry-icon" aria-hidden="true">
+          ⚠️
+        </div>
+        <h2 className="hand">{expired ? "签名已到期" : `签名还剩 ${Math.max(0, status.signDaysLeft)} 天`}</h2>
+        <p className="sign-expiry-text">
+          {expired ? "随时可能打不开了，请尽快用 Xcode 覆盖安装一遍。" : "快到期啦，到期前记得用 Xcode 覆盖安装一遍。"}
+        </p>
+        <p className="sign-expiry-danger">
+          <strong>千万别卸载 App</strong>，卸载会把本地照片和记录永久清空。
+        </p>
+        <div className="sign-expiry-actions">
+          <button
+            type="button"
+            className="sign-expiry-btn sign-expiry-btn-primary"
+            ref={primaryButton}
+            onClick={onGoGuide}
+          >
+            去看重签教程
+          </button>
+          <button type="button" className="sign-expiry-btn sign-expiry-btn-ghost" onClick={onDismiss}>
+            这次先知道了
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function SafetySheet({
   close,
   covered,
   showToast,
+  initialExpandGuide,
 }: {
   close: () => void;
   covered: boolean;
   showToast: (m: string) => void;
+  initialExpandGuide?: boolean;
 }) {
   const queryClient = useQueryClient();
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -222,6 +351,7 @@ export function SafetySheet({
         ) : (
           <>
             <SignCountdown status={status} />
+            <SignGuide status={status} initialExpandGuide={initialExpandGuide} />
             <BackupBlock status={status} showToast={showToast} onRestored={onRestored} />
             <ReminderSwitches status={status} showToast={showToast} />
           </>

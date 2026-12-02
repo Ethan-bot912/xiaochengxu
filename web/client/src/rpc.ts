@@ -212,7 +212,8 @@ async function safetyAction<Result>(action: string, args: object, offline: Resul
   return unwrapBridgeResult(action, result) as Result;
 }
 
-// 非 WKWebView（桌面开发态）下的 mock：83 天前签名、90 天证书周期，模拟还剩约 7 天。
+// 非 WKWebView（桌面开发态）下的 mock：83 天前签名、90 天证书周期，模拟还剩约 7 天；
+// 备份口径对齐 200 条记录 / 30 天示例，避免误导成「3 天就该弹提醒」。
 function mockSafetyStatus(): SafetyStatus {
   const now = Date.now();
   const DAY = 1000 * 60 * 60 * 24;
@@ -223,14 +224,14 @@ function mockSafetyStatus(): SafetyStatus {
     signExpiresAtMs,
     signDaysLeft: Math.max(0, Math.round((signExpiresAtMs - now) / DAY)),
     signReminderOn: true,
-    lastBackupAtMs: now - DAY * 3,
-    totalRecords: 128,
-    newRecordsSinceBackup: 12,
-    totalBlobBytes: 45 * 1024 * 1024,
-    newBlobBytesSinceBackup: 3 * 1024 * 1024,
+    lastBackupAtMs: now - DAY * 30,
+    totalRecords: 200,
+    newRecordsSinceBackup: 18,
+    totalBlobBytes: 68 * 1024 * 1024,
+    newBlobBytesSinceBackup: 6 * 1024 * 1024,
     backupReminderOn: true,
     shouldRemindBackup: true,
-    backupRemindReason: "距上次备份已超过 3 天，建议备份",
+    backupRemindReason: "距上次备份已超过 30 天，建议备份一下",
     notifPermission: "unknown",
   };
 }

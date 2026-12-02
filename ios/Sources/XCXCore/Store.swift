@@ -13,6 +13,69 @@ public final class Store {
         self.blobs = blobs
     }
 
+    // MARK: - Photo / dish helpers (phase 2 data layer)
+
+    private static let maxPhotosPerRecord = 6
+    private static let maxDishes = 12
+    private static let maxDishLength = 30
+
+    private func encodeJSONArray(_ arr: [String]) -> String {
+        guard let data = try? JSONEncoder().encode(arr) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func decodeJSONArray(_ raw: String) -> [String] {
+        (try? JSONDecoder().decode([String].self, from: Data(raw.utf8))) ?? []
+    }
+
+    /// Trims, drops empties/over-length entries, dedupes, and caps at 12.
+    /// Returns nil (meaning "leave existing value untouched") only when the
+    /// caller passed nil; an explicit empty array clears the dish list.
+    private func sanitizeDishes(_ dishes: [String]?) -> [String]? {
+        guard let dishes else { return nil }
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in dishes {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= Self.maxDishLength else { continue }
+            guard seen.insert(trimmed).inserted else { continue }
+            out.append(trimmed)
+            if out.count >= Self.maxDishes { break }
+        }
+        return out
+    }
+
+    /// Combines the legacy singular `photoKey` with the `photoKeys` JSON array,
+    /// deduplicated and mapped to `./blobs/<key>` -- the single source of
+    /// truth for every list*/export path that needs a record's photo URLs.
+    private func photoUrls(photoKey: String?, photoKeysRaw: String) -> [String] {
+        var seen = Set<String>()
+        var keys: [String] = []
+        if let photoKey, !photoKey.isEmpty, seen.insert(photoKey).inserted { keys.append(photoKey) }
+        for key in decodeJSONArray(photoKeysRaw) where seen.insert(key).inserted { keys.append(key) }
+        return keys.map { "./blobs/\($0)" }
+    }
+
+    /// Writes every `PhotoUpload` in order, stopping once `existing.count +
+    /// newly-written` reaches the 6-photo cap. Used by both addShop/addDance
+    /// (existing = []) and the updateShop/updateDance kept+new merge path.
+    private func putPhotos(_ photos: [PhotoUpload], existingCount: Int) throws -> [String] {
+        var out: [String] = []
+        do {
+            for p in photos {
+                guard existingCount + out.count < Self.maxPhotosPerRecord else { break }
+                guard let data = Data(base64Encoded: p.base64) else {
+                    throw XCXError.invalidArgs("照片数据不是合法的 base64")
+                }
+                out.append(try blobs.put(data, contentType: p.type ?? "image/jpeg"))
+            }
+            return out
+        } catch {
+            for key in out { try? blobs.delete(key) }
+            throw error
+        }
+    }
+
     // MARK: - State
 
     public func getState(today: String) throws -> StateResponse {
@@ -29,15 +92,17 @@ public final class Store {
     }
 
     private func listShops() throws -> [ShopOut] {
-        let stmt = try db.prepare("SELECT id, name, prov, city, address, cat, stars, date, note, photo_key, is_seed FROM shops ORDER BY date DESC, id DESC;")
+        let stmt = try db.prepare("SELECT id, name, prov, city, address, cat, stars, date, note, photo_key, is_seed, dishes, photo_keys FROM shops ORDER BY date DESC, id DESC;")
         var out: [ShopOut] = []
         while stmt.step() == SQLITE_ROW {
             let photoKey = stmt.columnTextOptional(9)
+            let urls = photoUrls(photoKey: photoKey, photoKeysRaw: stmt.columnText(12))
             out.append(ShopOut(
                 id: stmt.columnInt(0), name: stmt.columnText(1), prov: stmt.columnText(2), city: stmt.columnText(3),
                 address: stmt.columnText(4), cat: stmt.columnText(5), stars: stmt.columnInt(6),
                 date: stmt.columnText(7), note: stmt.columnText(8),
-                photoUrl: photoKey.map { "./blobs/\($0)" }, isSeed: stmt.columnInt(10) != 0
+                photoUrl: urls.first, isSeed: stmt.columnInt(10) != 0,
+                dishes: decodeJSONArray(stmt.columnText(11)), photoUrls: urls
             ))
         }
         return out
@@ -71,13 +136,15 @@ public final class Store {
     }
 
     private func listDances() throws -> [DanceOut] {
-        let stmt = try db.prepare("SELECT id, date, minutes, studio, style, time_text, note, is_seed, address, city FROM dances ORDER BY date DESC, id DESC;")
+        let stmt = try db.prepare("SELECT id, date, minutes, studio, style, time_text, note, is_seed, address, city, photo_keys FROM dances ORDER BY date DESC, id DESC;")
         var out: [DanceOut] = []
         while stmt.step() == SQLITE_ROW {
+            let urls = photoUrls(photoKey: nil, photoKeysRaw: stmt.columnText(10))
             out.append(DanceOut(
                 id: stmt.columnInt(0), date: stmt.columnText(1), minutes: stmt.columnInt(2), studio: stmt.columnText(3),
                 style: stmt.columnText(4), timeText: stmt.columnText(5), note: stmt.columnText(6),
-                isSeed: stmt.columnInt(7) != 0, address: stmt.columnText(8), city: stmt.columnText(9)
+                isSeed: stmt.columnInt(7) != 0, address: stmt.columnText(8), city: stmt.columnText(9),
+                photoUrls: urls
             ))
         }
         return out
@@ -140,11 +207,17 @@ public final class Store {
 
     public func addShop(_ req: AddShopRequest, today: String) throws -> AddShopResponse {
         try DateUtil.validateIso(req.date, today: today)
-        var photoKey: String? = nil
-        if let b64 = req.photoBase64 {
-            guard let data = Data(base64Encoded: b64) else { throw XCXError.invalidArgs("photoBase64 不是合法的 base64") }
-            photoKey = try blobs.put(data, contentType: req.photoType ?? "image/jpeg")
-        }
+        // Compatibility merge: a legacy photoBase64 (if present) is treated as
+        // the FIRST photo, followed by the new `photos` array, capped at 6
+        // total. The first written key becomes the legacy singular `photo_key`;
+        // the rest are persisted as the `photo_keys` JSON array.
+        var combinedPhotos: [PhotoUpload] = []
+        if let b64 = req.photoBase64 { combinedPhotos.append(PhotoUpload(base64: b64, type: req.photoType)) }
+        combinedPhotos.append(contentsOf: req.photos ?? [])
+        let writtenKeys = try putPhotos(combinedPhotos, existingCount: 0)
+        let photoKey = writtenKeys.first
+        let extraPhotoKeys = encodeJSONArray(Array(writtenKeys.dropFirst()))
+        let dishesJSON = encodeJSONArray(sanitizeDishes(req.dishes) ?? [])
         return try db.transaction {
             let counts = try db.prepare("""
                 SELECT COUNT(*), COUNT(CASE WHEN prov = ? THEN 1 END), COUNT(CASE WHEN city = ? THEN 1 END) FROM shops;
@@ -164,12 +237,13 @@ public final class Store {
             }
 
             let ins = try db.prepare("""
-                INSERT INTO shops (name, prov, city, cat, stars, date, note, photo_key, address, is_seed, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?);
+                INSERT INTO shops (name, prov, city, cat, stars, date, note, photo_key, address, dishes, photo_keys, is_seed, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?);
                 """)
             ins.bind(1, req.name); ins.bind(2, req.prov); ins.bind(3, req.city); ins.bind(4, req.cat)
             ins.bind(5, req.stars); ins.bind(6, req.date); ins.bind(7, req.note ?? "")
-            ins.bindOptional(8, photoKey); ins.bind(9, req.address ?? ""); ins.bind(10, DateUtil.nowMillis())
+            ins.bindOptional(8, photoKey); ins.bind(9, req.address ?? ""); ins.bind(10, dishesJSON)
+            ins.bind(11, extraPhotoKeys); ins.bind(12, DateUtil.nowMillis())
             guard ins.step() == SQLITE_DONE else { throw XCXError.database("插入店铺失败") }
             let id = db.lastInsertRowId()
             if let wishId = req.wishId {
@@ -183,38 +257,82 @@ public final class Store {
 
     public func updateShop(_ req: UpdateShopRequest, today: String) throws -> OkResponse {
         try DateUtil.validateIso(req.date, today: today)
-        let existing = try db.prepare("SELECT photo_key FROM shops WHERE id = ?;")
+        let existing = try db.prepare("SELECT photo_key, photo_keys, dishes FROM shops WHERE id = ?;")
         existing.bind(1, Int64(req.id))
         guard existing.step() == SQLITE_ROW else { throw XCXError.notFound("店铺不存在: \(req.id)") }
         let oldPhotoKey = existing.columnTextOptional(0)
+        let oldPhotoKeysRaw = existing.columnText(1)
+        let oldDishesRaw = existing.columnText(2)
 
-        var newPhotoKey = oldPhotoKey
-        if let b64 = req.photoBase64 {
-            guard let data = Data(base64Encoded: b64) else { throw XCXError.invalidArgs("photoBase64 不是合法的 base64") }
-            newPhotoKey = try blobs.put(data, contentType: req.photoType ?? "image/jpeg")
-            if let old = oldPhotoKey { try blobs.delete(old) }
-        } else if req.removePhoto == true {
-            if let old = oldPhotoKey { try blobs.delete(old) }
-            newPhotoKey = nil
+        var newPhotoKey: String?
+        var newPhotoKeysJSON: String
+        var addedKeys: [String] = []
+        var staleKeys: [String] = []
+
+        if req.keptPhotoUrls != nil || req.newPhotos != nil {
+            // Multi-photo path: `keptPhotoUrls` must reference THIS shop's own
+            // existing keys (legacy photo_key + photo_keys) -- any URL not
+            // matching an old key is silently dropped rather than trusted, so
+            // a stale/foreign URL can't resurrect or adopt someone else's blob.
+            var oldKeys = Set(decodeJSONArray(oldPhotoKeysRaw))
+            if let oldPhotoKey { oldKeys.insert(oldPhotoKey) }
+            let keptKeys: [String] = (req.keptPhotoUrls ?? []).compactMap { url in
+                guard url.hasPrefix("./blobs/") else { return nil }
+                let key = String(url.dropFirst("./blobs/".count))
+                return oldKeys.contains(key) ? key : nil
+            }
+            let keptSet = Set(keptKeys)
+            staleKeys = Array(oldKeys.subtracting(keptSet))
+            addedKeys = try putPhotos(req.newPhotos ?? [], existingCount: keptKeys.count)
+            let allKeys = Array((keptKeys + addedKeys).prefix(Self.maxPhotosPerRecord))
+            newPhotoKey = allKeys.first
+            newPhotoKeysJSON = encodeJSONArray(Array(allKeys.dropFirst()))
+        } else {
+            // Legacy compatibility branch: photoBase64 / removePhoto only ever
+            // touch the singular `photo_key`; the `photo_keys` array (if any
+            // was ever populated via the new path) is left untouched.
+            var legacyKey = oldPhotoKey
+            if let b64 = req.photoBase64 {
+                guard let data = Data(base64Encoded: b64) else { throw XCXError.invalidArgs("photoBase64 不是合法的 base64") }
+                let written = try blobs.put(data, contentType: req.photoType ?? "image/jpeg")
+                addedKeys = [written]
+                if let old = oldPhotoKey { staleKeys = [old] }
+                legacyKey = written
+            } else if req.removePhoto == true {
+                if let old = oldPhotoKey { staleKeys = [old] }
+                legacyKey = nil
+            }
+            newPhotoKey = legacyKey
+            newPhotoKeysJSON = oldPhotoKeysRaw
         }
 
-        let upd = try db.prepare("""
-            UPDATE shops SET name = ?, prov = ?, city = ?, cat = ?, stars = ?, date = ?, note = ?, photo_key = ?,
-                address = COALESCE(?, address)
-            WHERE id = ?;
-            """)
-        upd.bind(1, req.name); upd.bind(2, req.prov); upd.bind(3, req.city); upd.bind(4, req.cat)
-        upd.bind(5, req.stars); upd.bind(6, req.date); upd.bind(7, req.note ?? "")
-        upd.bindOptional(8, newPhotoKey); upd.bindOptional(9, req.address); upd.bind(10, Int64(req.id))
-        guard upd.step() == SQLITE_DONE else { throw XCXError.database("更新店铺失败") }
+        let dishesJSON = sanitizeDishes(req.dishes).map(encodeJSONArray) ?? oldDishesRaw
+
+        do {
+            let upd = try db.prepare("""
+                UPDATE shops SET name = ?, prov = ?, city = ?, cat = ?, stars = ?, date = ?, note = ?, photo_key = ?,
+                    address = COALESCE(?, address), dishes = ?, photo_keys = ?
+                WHERE id = ?;
+                """)
+            upd.bind(1, req.name); upd.bind(2, req.prov); upd.bind(3, req.city); upd.bind(4, req.cat)
+            upd.bind(5, req.stars); upd.bind(6, req.date); upd.bind(7, req.note ?? "")
+            upd.bindOptional(8, newPhotoKey); upd.bindOptional(9, req.address); upd.bind(10, dishesJSON); upd.bind(11, newPhotoKeysJSON)
+            upd.bind(12, Int64(req.id))
+            guard upd.step() == SQLITE_DONE else { throw XCXError.database("更新店铺失败") }
+        } catch {
+            for key in addedKeys { try? blobs.delete(key) }
+            throw error
+        }
+        for staleKey in staleKeys { try? blobs.delete(staleKey) }
         return OkResponse(ok: true)
     }
 
     public func deleteShop(_ req: DeleteShopRequest) throws -> OkResponse {
-        let sel = try db.prepare("SELECT photo_key FROM shops WHERE id = ?;")
+        let sel = try db.prepare("SELECT photo_key, photo_keys FROM shops WHERE id = ?;")
         sel.bind(1, Int64(req.id))
-        if sel.step() == SQLITE_ROW, let key = sel.columnTextOptional(0) {
-            try blobs.delete(key)
+        if sel.step() == SQLITE_ROW {
+            if let key = sel.columnTextOptional(0) { try blobs.delete(key) }
+            for key in decodeJSONArray(sel.columnText(1)) { try blobs.delete(key) }
         }
         let del = try db.prepare("DELETE FROM shops WHERE id = ?;")
         del.bind(1, Int64(req.id))
@@ -303,18 +421,26 @@ public final class Store {
 
     public func addDance(_ req: AddDanceRequest, today: String) throws -> AddDanceResponse {
         try DateUtil.validateIso(req.date, today: today)
+        let photoKeys = try putPhotos(req.photos ?? [], existingCount: 0)
+        let photoKeysJSON = encodeJSONArray(photoKeys)
         let ins = try db.prepare("""
-            INSERT INTO dances (date, minutes, studio, style, time_text, note, address, city, is_seed, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?);
+            INSERT INTO dances (date, minutes, studio, style, time_text, note, address, city, photo_keys, is_seed, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?);
             """)
         ins.bind(1, req.date); ins.bind(2, req.minutes); ins.bind(3, req.studio ?? ""); ins.bind(4, req.style ?? "")
         ins.bind(5, req.timeText ?? ""); ins.bind(6, req.note ?? "")
-        ins.bind(7, req.address ?? ""); ins.bind(8, PlaceLookup.normalizeCity(req.city ?? "")); ins.bind(9, DateUtil.nowMillis())
+        ins.bind(7, req.address ?? ""); ins.bind(8, PlaceLookup.normalizeCity(req.city ?? "")); ins.bind(9, photoKeysJSON)
+        ins.bind(10, DateUtil.nowMillis())
         guard ins.step() == SQLITE_DONE else { throw XCXError.database("插入跳舞记录失败") }
         return AddDanceResponse(id: Int(db.lastInsertRowId()))
     }
 
     public func deleteDance(_ req: DeleteDanceRequest) throws -> OkResponse {
+        let sel = try db.prepare("SELECT photo_keys FROM dances WHERE id = ?;")
+        sel.bind(1, Int64(req.id))
+        if sel.step() == SQLITE_ROW {
+            for key in decodeJSONArray(sel.columnText(0)) { try blobs.delete(key) }
+        }
         let del = try db.prepare("DELETE FROM dances WHERE id = ?;")
         del.bind(1, Int64(req.id))
         guard del.step() == SQLITE_DONE else { throw XCXError.database("删除跳舞记录失败") }
@@ -324,19 +450,44 @@ public final class Store {
     public func updateDance(_ req: UpdateDanceRequest, today: String) throws -> OkResponse {
         try DateUtil.validateIso(req.date, today: today)
         guard (1...600).contains(req.minutes) else { throw XCXError.invalidArgs("跳舞时长应在 1~600 分钟之间") }
-        let existing = try db.prepare("SELECT id FROM dances WHERE id = ?;")
+        let existing = try db.prepare("SELECT photo_keys FROM dances WHERE id = ?;")
         existing.bind(1, Int64(req.id))
         guard existing.step() == SQLITE_ROW else { throw XCXError.notFound("跳舞记录不存在: \(req.id)") }
-        let upd = try db.prepare("""
-            UPDATE dances SET date = ?, minutes = ?, studio = COALESCE(?, studio), city = COALESCE(?, city),
-                address = COALESCE(?, address), style = COALESCE(?, style), time_text = COALESCE(?, time_text),
-                note = COALESCE(?, note)
-            WHERE id = ?;
-            """)
-        upd.bind(1, req.date); upd.bind(2, req.minutes); upd.bindOptional(3, req.studio); upd.bindOptional(4, req.city)
-        upd.bindOptional(5, req.address); upd.bindOptional(6, req.style); upd.bindOptional(7, req.timeText)
-        upd.bindOptional(8, req.note); upd.bind(9, Int64(req.id))
-        guard upd.step() == SQLITE_DONE else { throw XCXError.database("更新跳舞记录失败") }
+        let oldPhotoKeysRaw = existing.columnText(0)
+
+        var newPhotoKeysJSON = oldPhotoKeysRaw
+        var addedKeys: [String] = []
+        var staleKeys: [String] = []
+        if req.keptPhotoUrls != nil || req.newPhotos != nil {
+            let oldKeys = Set(decodeJSONArray(oldPhotoKeysRaw))
+            let keptKeys: [String] = (req.keptPhotoUrls ?? []).compactMap { url in
+                guard url.hasPrefix("./blobs/") else { return nil }
+                let key = String(url.dropFirst("./blobs/".count))
+                return oldKeys.contains(key) ? key : nil
+            }
+            let keptSet = Set(keptKeys)
+            staleKeys = Array(oldKeys.subtracting(keptSet))
+            addedKeys = try putPhotos(req.newPhotos ?? [], existingCount: keptKeys.count)
+            let allKeys = Array((keptKeys + addedKeys).prefix(Self.maxPhotosPerRecord))
+            newPhotoKeysJSON = encodeJSONArray(allKeys)
+        }
+
+        do {
+            let upd = try db.prepare("""
+                UPDATE dances SET date = ?, minutes = ?, studio = COALESCE(?, studio), city = COALESCE(?, city),
+                    address = COALESCE(?, address), style = COALESCE(?, style), time_text = COALESCE(?, time_text),
+                    note = COALESCE(?, note), photo_keys = ?
+                WHERE id = ?;
+                """)
+            upd.bind(1, req.date); upd.bind(2, req.minutes); upd.bindOptional(3, req.studio); upd.bindOptional(4, req.city)
+            upd.bindOptional(5, req.address); upd.bindOptional(6, req.style); upd.bindOptional(7, req.timeText)
+            upd.bindOptional(8, req.note); upd.bind(9, newPhotoKeysJSON); upd.bind(10, Int64(req.id))
+            guard upd.step() == SQLITE_DONE else { throw XCXError.database("更新跳舞记录失败") }
+        } catch {
+            for key in addedKeys { try? blobs.delete(key) }
+            throw error
+        }
+        for staleKey in staleKeys { try? blobs.delete(staleKey) }
         return OkResponse(ok: true)
     }
 
@@ -435,6 +586,9 @@ public final class Store {
         let id: Int; let name: String; let prov: String; let city: String; let address: String
         let cat: String; let stars: Int; let date: String; let note: String
         let photoKey: String?; let isSeed: Bool; let createdAt: Int64
+        /// Absent in a v1 backup (decodes to []) -- new in phase 2.
+        var dishes: [String]? = nil
+        var photoKeys: [String]? = nil
     }
     private struct BackupWishRow: Codable {
         let id: Int; let name: String; let city: String; let prov: String; let address: String
@@ -448,6 +602,8 @@ public final class Store {
         let id: Int; let date: String; let minutes: Int; let studio: String; let style: String
         let timeText: String; let note: String; let isSeed: Bool; let address: String; let city: String
         let createdAt: Int64
+        /// Absent in a v1 backup (decodes to []) -- new in phase 2.
+        var photoKeys: [String]? = nil
     }
     private struct BackupMoodRow: Codable {
         let id: Int; let date: String; let word: String; let note: String; let createdAt: Int64
@@ -468,13 +624,13 @@ public final class Store {
 
     private func fetchBackupPayload() throws -> BackupPayload {
         var shops: [BackupShopRow] = []
-        let shopStmt = try db.prepare("SELECT id, name, prov, city, address, cat, stars, date, note, photo_key, is_seed, created_at FROM shops ORDER BY id;")
+        let shopStmt = try db.prepare("SELECT id, name, prov, city, address, cat, stars, date, note, photo_key, is_seed, created_at, dishes, photo_keys FROM shops ORDER BY id;")
         while shopStmt.step() == SQLITE_ROW {
             shops.append(BackupShopRow(
                 id: shopStmt.columnInt(0), name: shopStmt.columnText(1), prov: shopStmt.columnText(2), city: shopStmt.columnText(3),
                 address: shopStmt.columnText(4), cat: shopStmt.columnText(5), stars: shopStmt.columnInt(6), date: shopStmt.columnText(7),
                 note: shopStmt.columnText(8), photoKey: shopStmt.columnTextOptional(9), isSeed: shopStmt.columnInt(10) != 0,
-                createdAt: shopStmt.columnInt64(11)
+                createdAt: shopStmt.columnInt64(11), dishes: decodeJSONArray(shopStmt.columnText(12)), photoKeys: decodeJSONArray(shopStmt.columnText(13))
             ))
         }
         var wishlist: [BackupWishRow] = []
@@ -496,13 +652,13 @@ public final class Store {
             ))
         }
         var dances: [BackupDanceRow] = []
-        let danceStmt = try db.prepare("SELECT id, date, minutes, studio, style, time_text, note, is_seed, address, city, created_at FROM dances ORDER BY id;")
+        let danceStmt = try db.prepare("SELECT id, date, minutes, studio, style, time_text, note, is_seed, address, city, created_at, photo_keys FROM dances ORDER BY id;")
         while danceStmt.step() == SQLITE_ROW {
             dances.append(BackupDanceRow(
                 id: danceStmt.columnInt(0), date: danceStmt.columnText(1), minutes: danceStmt.columnInt(2), studio: danceStmt.columnText(3),
                 style: danceStmt.columnText(4), timeText: danceStmt.columnText(5), note: danceStmt.columnText(6),
                 isSeed: danceStmt.columnInt(7) != 0, address: danceStmt.columnText(8), city: danceStmt.columnText(9),
-                createdAt: danceStmt.columnInt64(10)
+                createdAt: danceStmt.columnInt64(10), photoKeys: decodeJSONArray(danceStmt.columnText(11))
             ))
         }
         var moods: [BackupMoodRow] = []
@@ -537,7 +693,7 @@ public final class Store {
     public func exportBackupZipData(nowMs: Int64) throws -> Data {
         let payload = try fetchBackupPayload()
         let manifest = BackupManifest(
-            version: 1, exportedAtMs: nowMs,
+            version: 2, exportedAtMs: nowMs,
             shopCount: payload.shops.count, wishCount: payload.wishlist.count, cardCount: payload.cards.count,
             danceCount: payload.dances.count, moodCount: payload.moods.count, customProvCount: payload.customProvs.count,
             todayDrawCount: payload.todayDraws.count
@@ -545,9 +701,21 @@ public final class Store {
         var entries: [BackupArchive.Entry] = []
         entries.append(BackupArchive.Entry(name: "manifest.json", data: try JSONEncoder().encode(manifest)))
         entries.append(BackupArchive.Entry(name: "backup.json", data: try JSONEncoder().encode(payload)))
-        for shop in payload.shops {
-            guard let key = shop.photoKey, let blob = try blobs.read(key) else { continue }
+        // Pack every shop and dance photo, deduplicated by key, so a key
+        // referenced from more than one place (legacy photo_key plus
+        // photo_keys) is only written once.
+        var packedKeys = Set<String>()
+        func pack(_ key: String) throws {
+            guard packedKeys.insert(key).inserted else { return }
+            guard let blob = try blobs.read(key) else { return }
             entries.append(BackupArchive.Entry(name: "blobs/\(key)", data: blob.data))
+        }
+        for shop in payload.shops {
+            if let key = shop.photoKey { try pack(key) }
+            for key in shop.photoKeys ?? [] { try pack(key) }
+        }
+        for dance in payload.dances {
+            for key in dance.photoKeys ?? [] { try pack(key) }
         }
         return BackupArchive.build(entries)
     }
@@ -577,19 +745,34 @@ public final class Store {
     /// BackupArchive.read), JSON shape, and that every shop.photoKey has a
     /// matching `blobs/<key>` entry in the archive (so restore never ends up
     /// with a dangling photo reference).
+    private func validatePhotoKey(_ key: String, entries: [String: Data]) throws {
+        guard !key.isEmpty, !key.contains("/"), !key.contains("..") else {
+            throw XCXError.invalidArgs("非法的图片 key: \(key)")
+        }
+        guard entries["blobs/\(key)"] != nil else {
+            throw XCXError.invalidArgs("备份缺少图片数据: \(key)")
+        }
+    }
+
+    /// Decodes+validates a backup archive -- both v1 (single shop photo_key,
+    /// no dishes/photoKeys) and v2 (multi-dish/multi-photo) packages, since
+    /// `BackupShopRow.dishes`/`photoKeys` and `BackupDanceRow.photoKeys`
+    /// default to nil (-> []) when absent from the decoded JSON. Validates
+    /// ZIP structure+CRC32 (BackupArchive.read), JSON shape, and that every
+    /// referenced key -- shop legacy photo_key, shop photo_keys, dance
+    /// photo_keys -- is a safe filename with a matching blobs/<key> entry,
+    /// so restore never ends up with a dangling or path-traversing reference.
     private func decodeBackupArchive(_ data: Data) throws -> (manifestData: Data, payload: BackupPayload, entries: [String: Data]) {
         let entries = try BackupArchive.read(data)
         guard let manifestData = entries["manifest.json"] else { throw BackupArchive.ArchiveError.notFound("manifest.json") }
         guard let backupData = entries["backup.json"] else { throw BackupArchive.ArchiveError.notFound("backup.json") }
         let payload = try JSONDecoder().decode(BackupPayload.self, from: backupData)
         for shop in payload.shops {
-            guard let key = shop.photoKey else { continue }
-            guard !key.isEmpty, !key.contains("/"), !key.contains("..") else {
-                throw XCXError.invalidArgs("非法的图片 key: \(key)")
-            }
-            guard entries["blobs/\(key)"] != nil else {
-                throw XCXError.invalidArgs("备份缺少图片数据: \(key)")
-            }
+            if let key = shop.photoKey { try validatePhotoKey(key, entries: entries) }
+            for key in shop.photoKeys ?? [] { try validatePhotoKey(key, entries: entries) }
+        }
+        for dance in payload.dances {
+            for key in dance.photoKeys ?? [] { try validatePhotoKey(key, entries: entries) }
         }
         return (manifestData, payload, entries)
     }
@@ -602,21 +785,26 @@ public final class Store {
     public func restoreBackupZipData(_ data: Data, nowMs: Int64) throws -> RestoreResult {
         let (_, payload, entries) = try decodeBackupArchive(data)
 
-        // Snapshot blob keys referenced by the CURRENT database (pre-restore)
-        // so we can clean up ones the new data no longer references.
+        // Snapshot EVERY blob key referenced by the CURRENT database
+        // (pre-restore), across both shops and dances -- used both to clean
+        // up keys the new data no longer references, and as the rollback
+        // safety net below.
         var oldPhotoKeys = Set<String>()
-        let oldKeysStmt = try db.prepare("SELECT photo_key FROM shops WHERE photo_key IS NOT NULL;")
-        while oldKeysStmt.step() == SQLITE_ROW {
-            if let key = oldKeysStmt.columnTextOptional(0) { oldPhotoKeys.insert(key) }
+        let oldShopKeysStmt = try db.prepare("SELECT photo_key, photo_keys FROM shops;")
+        while oldShopKeysStmt.step() == SQLITE_ROW {
+            if let key = oldShopKeysStmt.columnTextOptional(0) { oldPhotoKeys.insert(key) }
+            for key in decodeJSONArray(oldShopKeysStmt.columnText(1)) { oldPhotoKeys.insert(key) }
+        }
+        let oldDanceKeysStmt = try db.prepare("SELECT photo_keys FROM dances;")
+        while oldDanceKeysStmt.step() == SQLITE_ROW {
+            for key in decodeJSONArray(oldDanceKeysStmt.columnText(0)) { oldPhotoKeys.insert(key) }
         }
 
-        // Write every new blob BEFORE touching the database. For a key that
-        // already exists on disk (the incoming entry OVERWRITES an existing
-        // photo), snapshot its previous bytes first instead of tracking it
-        // for deletion: on failure it must be RESTORED, not deleted -- it may
-        // still be what a live (not-yet-replaced) shop row in the CURRENT
-        // database points at via photo_key, and deleting it would leave that
-        // row with a dangling reference the instant we back out.
+        // Write every new blob BEFORE touching the database. Every key that
+        // existed before this restore (whether or not the incoming archive
+        // overwrites it) is snapshotted FIRST, so a mid-way failure can
+        // always restore the pre-restore state exactly -- not just the keys
+        // the archive happens to touch.
         var newlyCreatedKeys: [String] = []
         var previousDataByKey: [String: Data] = [:]
         var allRestoredKeys: [String] = []
@@ -625,6 +813,10 @@ public final class Store {
             for (key, previous) in previousDataByKey { try? blobs.putRaw(previous, key: key) }
         }
         do {
+            for key in oldPhotoKeys {
+                guard let existing = try blobs.read(key) else { continue }
+                previousDataByKey[key] = existing.data
+            }
             for (name, entryData) in entries where name.hasPrefix("blobs/") {
                 let key = String(name.dropFirst("blobs/".count))
                 if blobs.exists(key) {
@@ -661,13 +853,13 @@ public final class Store {
                 try db.exec("DELETE FROM sqlite_sequence WHERE name IN ('shops','wishlist','cards','dances','moods');")
                 for shop in payload.shops {
                     let ins = try db.prepare("""
-                        INSERT INTO shops (id, name, prov, city, address, cat, stars, date, note, photo_key, is_seed, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        INSERT INTO shops (id, name, prov, city, address, cat, stars, date, note, photo_key, is_seed, created_at, dishes, photo_keys)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                         """)
                     ins.bind(1, shop.id); ins.bind(2, shop.name); ins.bind(3, shop.prov); ins.bind(4, shop.city)
                     ins.bind(5, shop.address); ins.bind(6, shop.cat); ins.bind(7, shop.stars); ins.bind(8, shop.date)
                     ins.bind(9, shop.note); ins.bindOptional(10, shop.photoKey); ins.bind(11, shop.isSeed ? 1 : 0)
-                    ins.bind(12, shop.createdAt)
+                    ins.bind(12, shop.createdAt); ins.bind(13, encodeJSONArray(shop.dishes ?? [])); ins.bind(14, encodeJSONArray(shop.photoKeys ?? []))
                     guard ins.step() == SQLITE_DONE else { throw XCXError.database("恢复店铺记录失败") }
                 }
                 for wish in payload.wishlist {
@@ -690,12 +882,12 @@ public final class Store {
                 }
                 for dance in payload.dances {
                     let ins = try db.prepare("""
-                        INSERT INTO dances (id, date, minutes, studio, style, time_text, note, is_seed, address, city, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        INSERT INTO dances (id, date, minutes, studio, style, time_text, note, is_seed, address, city, created_at, photo_keys)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                         """)
                     ins.bind(1, dance.id); ins.bind(2, dance.date); ins.bind(3, dance.minutes); ins.bind(4, dance.studio)
                     ins.bind(5, dance.style); ins.bind(6, dance.timeText); ins.bind(7, dance.note); ins.bind(8, dance.isSeed ? 1 : 0)
-                    ins.bind(9, dance.address); ins.bind(10, dance.city); ins.bind(11, dance.createdAt)
+                    ins.bind(9, dance.address); ins.bind(10, dance.city); ins.bind(11, dance.createdAt); ins.bind(12, encodeJSONArray(dance.photoKeys ?? []))
                     guard ins.step() == SQLITE_DONE else { throw XCXError.database("恢复跳舞记录失败") }
                 }
                 for mood in payload.moods {
@@ -721,7 +913,9 @@ public final class Store {
 
         // Clean up blobs that were referenced before restore but are not
         // referenced by the restored data (avoid orphaned photo files).
-        let newPhotoKeys = Set(payload.shops.compactMap(\.photoKey))
+        var newPhotoKeys = Set(payload.shops.compactMap(\.photoKey))
+        for shop in payload.shops { for key in shop.photoKeys ?? [] { newPhotoKeys.insert(key) } }
+        for dance in payload.dances { for key in dance.photoKeys ?? [] { newPhotoKeys.insert(key) } }
         for staleKey in oldPhotoKeys.subtracting(newPhotoKeys) {
             try? blobs.delete(staleKey)
         }
@@ -748,10 +942,19 @@ public final class Store {
             totalRecords += stmt.columnInt(0)
         }
         var totalBlobBytes: Int64 = 0
-        let keysStmt = try db.prepare("SELECT photo_key FROM shops WHERE photo_key IS NOT NULL;")
-        while keysStmt.step() == SQLITE_ROW {
-            guard let key = keysStmt.columnTextOptional(0), let blob = try blobs.read(key) else { continue }
+        var countedKeys = Set<String>()
+        func addBytes(forKey key: String) throws {
+            guard countedKeys.insert(key).inserted, let blob = try blobs.read(key) else { return }
             totalBlobBytes += Int64(blob.data.count)
+        }
+        let shopKeysStmt = try db.prepare("SELECT photo_key, photo_keys FROM shops;")
+        while shopKeysStmt.step() == SQLITE_ROW {
+            if let key = shopKeysStmt.columnTextOptional(0) { try addBytes(forKey: key) }
+            for key in decodeJSONArray(shopKeysStmt.columnText(1)) { try addBytes(forKey: key) }
+        }
+        let danceKeysStmt = try db.prepare("SELECT photo_keys FROM dances;")
+        while danceKeysStmt.step() == SQLITE_ROW {
+            for key in decodeJSONArray(danceKeysStmt.columnText(0)) { try addBytes(forKey: key) }
         }
         let lastBackupAtMs = (try metaGet("last_backup_at")).flatMap { Int64($0) }
         let lastBackupRecords = (try metaGet("last_backup_records")).flatMap { Int($0) } ?? 0

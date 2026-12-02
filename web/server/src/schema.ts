@@ -19,6 +19,8 @@ export const shops = sqliteTable("shops", {
   date: text("date").notNull(),
   note: text("note").notNull().default(""),
   photoKey: text("photo_key"),
+  photoKeys: text("photo_keys").notNull().default("[]"),
+  dishes: text("dishes").notNull().default("[]"),
   isSeed: integer("is_seed").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
@@ -69,6 +71,7 @@ export const dances = sqliteTable("dances", {
   style: text("style").notNull().default(""),
   timeText: text("time_text").notNull().default(""),
   note: text("note").notNull().default(""),
+  photoKeys: text("photo_keys").notNull().default("[]"),
   isSeed: integer("is_seed").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()

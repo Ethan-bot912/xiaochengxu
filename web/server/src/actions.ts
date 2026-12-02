@@ -3,7 +3,7 @@
 // date strings (YYYY-MM-DD); the client computes "today" in the viewer's
 // timezone and passes it in.
 
-import { defineAction, z, type ActionsModule } from "./defineAction";
+import { defineAction, z, type ActionsModule, type Ctx } from "./defineAction";
 import { and, asc, desc, eq } from "drizzle-orm";
 import * as schema from "./schema";
 
@@ -27,7 +27,10 @@ const shopOut = z.object({
   note: z.string(),
   photoUrl: z.string().nullable(),
   isSeed: z.boolean(),
+  dishes: z.array(z.string()),
+  photoUrls: z.array(z.string()),
 });
+const photoUpload = z.object({ base64: z.string().max(2_800_000), type: z.string().max(40).optional() });
 const wishOut = z.object({
   id: z.number(),
   name: z.string(),
@@ -57,6 +60,7 @@ const danceOut = z.object({
   timeText: z.string(),
   note: z.string(),
   isSeed: z.boolean(),
+  photoUrls: z.array(z.string()),
 });
 const moodOut = z.object({
   id: z.number(),
@@ -109,6 +113,90 @@ function parseTags(raw: string): string[] {
     return Array.isArray(v) ? v.filter((t): t is string => typeof t === "string") : [];
   } catch {
     return [];
+  }
+}
+
+// Phase-2 data-layer helpers: dishes / multi-photo support shared by shops
+// and dances. `parseJSONStringArray` is parseTags under a general name --
+// both `dishes` and `photo_keys` columns use the same "JSON array of
+// strings, default '[]', tolerate corruption" shape.
+const parseJSONStringArray = parseTags;
+
+const MAX_PHOTOS_PER_RECORD = 6;
+const MAX_DISHES = 12;
+const MAX_DISH_LENGTH = 30;
+
+function sanitizeDishes(dishes: string[] | undefined): string[] | undefined {
+  if (dishes === undefined) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of dishes) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > MAX_DISH_LENGTH) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_DISHES) break;
+  }
+  return out;
+}
+
+/** Combines a legacy singular `photoKey` with the `photoKeys` JSON array,
+ * deduplicated and mapped to blob URLs via `ctx.blobs.getUrl` -- the single
+ * source of truth for every output path that needs a record's photo URLs. */
+async function photoUrlsFor(
+  ctx: Ctx,
+  photoKey: string | null,
+  photoKeysRaw: string,
+): Promise<string[]> {
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  if (photoKey && !seen.has(photoKey)) {
+    seen.add(photoKey);
+    keys.push(photoKey);
+  }
+  for (const key of parseJSONStringArray(photoKeysRaw)) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  }
+  const urls = await Promise.all(keys.map((key) => ctx.blobs.getUrl(key)));
+  return urls.filter((u): u is string => u !== null);
+}
+
+function extractBlobKey(url: string): string {
+  const raw = url.replace(/^(?:\.?\/blobs\/)/, "");
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+async function writePhotos(
+  ctx: Ctx,
+  photos: { base64: string; type?: string }[],
+  existingCount: number,
+): Promise<string[]> {
+  const out: string[] = [];
+  try {
+    for (const p of photos) {
+      if (existingCount + out.length >= MAX_PHOTOS_PER_RECORD) break;
+      let bytes: Uint8Array;
+      try {
+        bytes = Uint8Array.from(atob(p.base64), (c) => c.charCodeAt(0));
+      } catch {
+        throw new Error("照片数据不是合法的 base64");
+      }
+      const key = `photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await ctx.blobs.put(key, bytes, { contentType: p.type ?? "image/jpeg" });
+      out.push(key);
+    }
+    return out;
+  } catch (err) {
+    for (const k of out) await ctx.blobs.delete(k).catch(() => {});
+    throw err;
   }
 }
 
@@ -224,18 +312,38 @@ export const Actions = {
           db.select().from(schema.customProvs).orderBy(asc(schema.customProvs.key)),
         ]);
       const shops = await Promise.all(
-        shopRows.map(async (s) => ({
-          id: s.id,
-          name: s.name,
-          prov: s.prov,
-          city: s.city,
-          address: s.address,
-          cat: s.cat,
-          stars: s.stars,
-          date: s.date,
-          note: s.note,
-          photoUrl: s.photoKey ? await ctx.blobs.getUrl(s.photoKey) : null,
-          isSeed: s.isSeed === 1,
+        shopRows.map(async (s) => {
+          const photoUrls = await photoUrlsFor(ctx, s.photoKey, s.photoKeys);
+          return {
+            id: s.id,
+            name: s.name,
+            prov: s.prov,
+            city: s.city,
+            address: s.address,
+            cat: s.cat,
+            stars: s.stars,
+            date: s.date,
+            note: s.note,
+            photoUrl: photoUrls[0] ?? null,
+            isSeed: s.isSeed === 1,
+            dishes: parseJSONStringArray(s.dishes),
+            photoUrls,
+          };
+        }),
+      );
+      const dances = await Promise.all(
+        danceRows.map(async (d) => ({
+          id: d.id,
+          date: d.date,
+          minutes: d.minutes,
+          studio: d.studio,
+          city: d.city,
+          address: d.address,
+          style: d.style,
+          timeText: d.timeText,
+          note: d.note,
+          isSeed: d.isSeed === 1,
+          photoUrls: await photoUrlsFor(ctx, null, d.photoKeys),
         })),
       );
       return {
@@ -259,18 +367,7 @@ export const Actions = {
           moodWord: c.moodWord,
           isSeed: c.isSeed === 1,
         })),
-        dances: danceRows.map((d) => ({
-          id: d.id,
-          date: d.date,
-          minutes: d.minutes,
-          studio: d.studio,
-          city: d.city,
-          address: d.address,
-          style: d.style,
-          timeText: d.timeText,
-          note: d.note,
-          isSeed: d.isSeed === 1,
-        })),
+        dances,
         moods: moodRows.map((m) => ({
           id: m.id,
           date: m.date,
@@ -336,6 +433,8 @@ export const Actions = {
       photoBase64: z.string().max(2_800_000).optional(),
       photoType: z.string().max(40).optional(),
       wishId: z.number().int().positive().optional(),
+      dishes: z.array(z.string()).max(MAX_DISHES).optional(),
+      photos: z.array(photoUpload).max(MAX_PHOTOS_PER_RECORD).optional(),
     }),
     response: z.object({ id: z.number(), milestone: z.string().nullable() }),
     async handler(ctx, args) {
@@ -350,14 +449,18 @@ export const Actions = {
       else if (cityCount === 0) milestone = `新城市 · ${args.city}`;
       else if (totalAfter % 10 === 0) milestone = `第 ${totalAfter} 家店啦`;
 
-      let photoKey: string | null = null;
-      if (args.photoBase64) {
-        photoKey = `shop-photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        const bytes = Uint8Array.from(atob(args.photoBase64), (c) => c.charCodeAt(0));
-        await ctx.blobs.put(photoKey, bytes, {
-          contentType: args.photoType ?? "image/jpeg",
-        });
-      }
+      // Compatibility merge: a legacy photoBase64 (if present) is treated as
+      // the FIRST photo, followed by `photos`, capped at 6 total. The first
+      // written key becomes the legacy singular `photoKey`; the rest go into
+      // `photoKeys`.
+      const combinedPhotos = [
+        ...(args.photoBase64 ? [{ base64: args.photoBase64, type: args.photoType }] : []),
+        ...(args.photos ?? []),
+      ];
+      const writtenKeys = await writePhotos(ctx, combinedPhotos, 0);
+      const photoKey = writtenKeys[0] ?? null;
+      const extraPhotoKeys = JSON.stringify(writtenKeys.slice(1));
+      const dishesJSON = JSON.stringify(sanitizeDishes(args.dishes) ?? []);
       const inserted = await db
         .insert(schema.shops)
         .values({
@@ -370,6 +473,8 @@ export const Actions = {
           date: args.date,
           note: args.note,
           photoKey,
+          photoKeys: extraPhotoKeys,
+          dishes: dishesJSON,
           isSeed: 0,
         })
         .returning({ id: schema.shops.id });
@@ -398,6 +503,9 @@ export const Actions = {
       photoBase64: z.string().max(2_800_000).optional(),
       photoType: z.string().max(40).optional(),
       removePhoto: z.boolean().optional(),
+      dishes: z.array(z.string()).max(MAX_DISHES).optional(),
+      keptPhotoUrls: z.array(z.string()).optional(),
+      newPhotos: z.array(photoUpload).max(MAX_PHOTOS_PER_RECORD).optional(),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -407,33 +515,74 @@ export const Actions = {
       const existing = rows[0];
       if (!existing) throw new Error("updateShop: 记录不存在");
 
-      let photoKey = existing.photoKey;
-      if (args.photoBase64) {
-        // 换了一张新照片：先写新的，再删旧的，避免中途失败丢图。
-        const newKey = `shop-photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        const bytes = Uint8Array.from(atob(args.photoBase64), (c) => c.charCodeAt(0));
-        await ctx.blobs.put(newKey, bytes, { contentType: args.photoType ?? "image/jpeg" });
-        if (existing.photoKey) await ctx.blobs.delete(existing.photoKey);
-        photoKey = newKey;
-      } else if (args.removePhoto && existing.photoKey) {
-        await ctx.blobs.delete(existing.photoKey);
-        photoKey = null;
+      let photoKey: string | null;
+      let photoKeysJSON: string;
+      let addedKeys: string[] = [];
+      let staleKeys: string[] = [];
+      if (args.keptPhotoUrls !== undefined || args.newPhotos !== undefined) {
+        // Multi-photo path: `keptPhotoUrls` must reference THIS shop's own
+        // existing keys -- any URL not matching an old key is dropped rather
+        // than trusted, so a stale/foreign URL can't adopt someone else's blob.
+        const oldKeys = new Set<string>(parseJSONStringArray(existing.photoKeys));
+        if (existing.photoKey) oldKeys.add(existing.photoKey);
+        const keptKeys = (args.keptPhotoUrls ?? [])
+          .map(extractBlobKey)
+          .filter((key) => oldKeys.has(key));
+        const keptSet = new Set(keptKeys);
+        staleKeys = [...oldKeys].filter((k) => !keptSet.has(k));
+        addedKeys = await writePhotos(ctx, args.newPhotos ?? [], keptKeys.length);
+        const allKeys = [...keptKeys, ...addedKeys].slice(0, MAX_PHOTOS_PER_RECORD);
+        photoKey = allKeys[0] ?? null;
+        photoKeysJSON = JSON.stringify(allKeys.slice(1));
+      } else {
+        // Legacy compatibility branch: photoBase64 / removePhoto only ever
+        // touch the singular photoKey; photoKeys is left untouched.
+        let legacyKey = existing.photoKey;
+        if (args.photoBase64) {
+          const newKey = `shop-photo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          let bytes: Uint8Array;
+          try {
+            bytes = Uint8Array.from(atob(args.photoBase64), (c) => c.charCodeAt(0));
+          } catch {
+            throw new Error("照片数据不是合法的 base64");
+          }
+          await ctx.blobs.put(newKey, bytes, { contentType: args.photoType ?? "image/jpeg" });
+          addedKeys = [newKey];
+          if (existing.photoKey) staleKeys = [existing.photoKey];
+          legacyKey = newKey;
+        } else if (args.removePhoto && existing.photoKey) {
+          staleKeys = [existing.photoKey];
+          legacyKey = null;
+        }
+        photoKey = legacyKey;
+        photoKeysJSON = existing.photoKeys;
       }
+      const dishesJSON = args.dishes !== undefined ? JSON.stringify(sanitizeDishes(args.dishes)) : existing.dishes;
 
-      await db
-        .update(schema.shops)
-        .set({
-          name: args.name,
-          prov: args.prov,
-          city: args.city,
-          address: args.address,
-          cat: args.cat,
-          stars: args.stars,
-          date: args.date,
-          note: args.note,
-          photoKey,
-        })
-        .where(eq(schema.shops.id, args.id));
+      try {
+        await db
+          .update(schema.shops)
+          .set({
+            name: args.name,
+            prov: args.prov,
+            city: args.city,
+            address: args.address,
+            cat: args.cat,
+            stars: args.stars,
+            date: args.date,
+            note: args.note,
+            photoKey,
+            photoKeys: photoKeysJSON,
+            dishes: dishesJSON,
+          })
+          .where(eq(schema.shops.id, args.id));
+      } catch (err) {
+        for (const k of addedKeys) await ctx.blobs.delete(k).catch(() => {});
+        throw err;
+      }
+      for (const staleKey of staleKeys) {
+        await ctx.blobs.delete(staleKey).catch(() => {});
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -451,6 +600,7 @@ export const Actions = {
         .where(eq(schema.shops.id, args.id));
       const row = rows[0];
       if (row?.photoKey) await ctx.blobs.delete(row.photoKey);
+      if (row) for (const key of parseJSONStringArray(row.photoKeys)) await ctx.blobs.delete(key);
       await db.delete(schema.shops).where(eq(schema.shops.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -611,11 +761,13 @@ export const Actions = {
       style: z.string().max(40).default(""),
       timeText: z.string().max(40).default(""),
       note: z.string().max(300).default(""),
+      photos: z.array(photoUpload).max(MAX_PHOTOS_PER_RECORD).optional(),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       if (args.date > serverTodayIso()) throw new Error("日期不能是未来");
       const db = ctx.db<typeof schema>();
+      const photoKeys = await writePhotos(ctx, args.photos ?? [], 0);
       const inserted = await db
         .insert(schema.dances)
         .values({
@@ -627,6 +779,7 @@ export const Actions = {
           style: args.style,
           timeText: args.timeText,
           note: args.note,
+          photoKeys: JSON.stringify(photoKeys),
           isSeed: 0,
         })
         .returning({ id: schema.dances.id });
@@ -649,6 +802,8 @@ export const Actions = {
       style: z.string().max(40).optional(),
       timeText: z.string().max(40).optional(),
       note: z.string().max(300).optional(),
+      keptPhotoUrls: z.array(z.string()).optional(),
+      newPhotos: z.array(photoUpload).max(MAX_PHOTOS_PER_RECORD).optional(),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -657,19 +812,44 @@ export const Actions = {
       const rows = await db.select().from(schema.dances).where(eq(schema.dances.id, args.id));
       const existing = rows[0];
       if (!existing) throw new Error("updateDance: 记录不存在");
-      await db
-        .update(schema.dances)
-        .set({
-          date: args.date,
-          minutes: args.minutes,
-          studio: args.studio ?? existing.studio,
-          city: args.city ?? existing.city,
-          address: args.address ?? existing.address,
-          style: args.style ?? existing.style,
-          timeText: args.timeText ?? existing.timeText,
-          note: args.note ?? existing.note,
-        })
-        .where(eq(schema.dances.id, args.id));
+
+      let photoKeysJSON = existing.photoKeys;
+      let addedKeys: string[] = [];
+      let staleKeys: string[] = [];
+      if (args.keptPhotoUrls !== undefined || args.newPhotos !== undefined) {
+        const oldKeys = new Set<string>(parseJSONStringArray(existing.photoKeys));
+        const keptKeys = (args.keptPhotoUrls ?? [])
+          .map(extractBlobKey)
+          .filter((key) => oldKeys.has(key));
+        const keptSet = new Set(keptKeys);
+        staleKeys = [...oldKeys].filter((k) => !keptSet.has(k));
+        addedKeys = await writePhotos(ctx, args.newPhotos ?? [], keptKeys.length);
+        const allKeys = [...keptKeys, ...addedKeys].slice(0, MAX_PHOTOS_PER_RECORD);
+        photoKeysJSON = JSON.stringify(allKeys);
+      }
+
+      try {
+        await db
+          .update(schema.dances)
+          .set({
+            date: args.date,
+            minutes: args.minutes,
+            studio: args.studio ?? existing.studio,
+            city: args.city ?? existing.city,
+            address: args.address ?? existing.address,
+            style: args.style ?? existing.style,
+            timeText: args.timeText ?? existing.timeText,
+            note: args.note ?? existing.note,
+            photoKeys: photoKeysJSON,
+          })
+          .where(eq(schema.dances.id, args.id));
+      } catch (err) {
+        for (const k of addedKeys) await ctx.blobs.delete(k).catch(() => {});
+        throw err;
+      }
+      for (const staleKey of staleKeys) {
+        await ctx.blobs.delete(staleKey).catch(() => {});
+      }
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -699,6 +879,9 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.dances).where(eq(schema.dances.id, args.id));
+      const row = rows[0];
+      if (row) for (const key of parseJSONStringArray(row.photoKeys)) await ctx.blobs.delete(key);
       await db.delete(schema.dances).where(eq(schema.dances.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };

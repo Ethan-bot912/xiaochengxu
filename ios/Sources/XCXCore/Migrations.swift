@@ -55,17 +55,29 @@ enum Migrations {
 
     static let v5 = "ALTER TABLE dances ADD COLUMN city TEXT NOT NULL DEFAULT '';"
 
+    /// New in this task (phase 2 data layer): multi-dish tagging on shops plus
+    /// multi-photo support on shops and dances. `photo_keys` stores a JSON
+    /// array of additional photo keys alongside shops' existing singular
+    /// `photo_key` (kept for back-compat with v1-v5 data and backups);
+    /// dances had no photo column before this, so `photo_keys` is their only one.
+    static let v6 = """
+        ALTER TABLE shops ADD COLUMN dishes TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE shops ADD COLUMN photo_keys TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE dances ADD COLUMN photo_keys TEXT NOT NULL DEFAULT '[]';
+        """
+
     static func migrate(_ db: Database) throws {
-        guard db.userVersion() < 5 else { return }
+        guard db.userVersion() < 6 else { return }
         try db.transaction {
             let version = db.userVersion()
-            guard version < 5 else { return }
+            guard version < 6 else { return }
             if version < 1 { try db.exec(v1) }
             if version < 2 { try db.exec(v2) }
             if version < 3 { try db.exec(v3) }
             if version < 4 { try db.exec(v4) }
-            try db.exec(v5)
-            try db.setUserVersion(5)
+            if version < 5 { try db.exec(v5) }
+            try db.exec(v6)
+            try db.setUserVersion(6)
         }
     }
 }

@@ -27,7 +27,7 @@ final class StoreTests: XCTestCase {
     // MARK: - Migration sanity
 
     func testMigrationReachesVersion5WithExpectedTables() throws {
-        XCTAssertEqual(db.userVersion(), 5)
+        XCTAssertEqual(db.userVersion(), 6)
         for table in ["meta", "shops", "wishlist", "cards", "dances", "moods", "custom_provs", "today_draws"] {
             let stmt = try db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?;")
             stmt.bind(1, table)
@@ -62,7 +62,7 @@ final class StoreTests: XCTestCase {
 
         try Migrations.migrate(old)
         try Migrations.migrate(old)
-        XCTAssertEqual(old.userVersion(), 5)
+        XCTAssertEqual(old.userVersion(), 6)
         let state = try Store(db: old, blobs: blobs).getState(today: "2026-11-30")
         XCTAssertEqual(state.shops.first?.id, 7)
         XCTAssertEqual(state.shops.first?.name, "老店")
@@ -88,7 +88,7 @@ final class StoreTests: XCTestCase {
 
         try Migrations.migrate(old)
         try Migrations.migrate(old)
-        XCTAssertEqual(old.userVersion(), 5)
+        XCTAssertEqual(old.userVersion(), 6)
         let dance = try XCTUnwrap(Store(db: old, blobs: blobs).getState(today: "2026-11-30").dances.first)
         XCTAssertEqual(dance.id, 12)
         XCTAssertEqual(dance.studio, "老舞房")
@@ -551,5 +551,163 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(stateNextDay.cards.map(\.faceIndex), [7, 2])
         let stateFirstDay = try store.getState(today: "2026-11-30")
         XCTAssertEqual(stateFirstDay.todayDraw?.faceIndex, 2, "查询某一天应返回那一天自己的记录，与其他日期互不影响")
+    }
+
+    // MARK: - Phase 2: v6 migration, dishes, multi-photo, dance photo cleanup, v1/v2 backup compat
+
+    func testMigrationReachesVersion6WithDishesAndPhotoKeysColumns() throws {
+        XCTAssertEqual(db.userVersion(), 6)
+        for (table, column) in [("shops", "dishes"), ("shops", "photo_keys"), ("dances", "photo_keys")] {
+            let stmt = try db.prepare("SELECT type, [notnull], dflt_value FROM pragma_table_info(?) WHERE name = ?;")
+            stmt.bind(1, table); stmt.bind(2, column)
+            XCTAssertEqual(stmt.step(), SQLITE_ROW, "\(table).\(column)")
+            XCTAssertEqual(stmt.columnText(0), "TEXT")
+            XCTAssertEqual(stmt.columnInt(1), 1)
+            XCTAssertEqual(stmt.columnText(2), "'[]'")
+        }
+    }
+
+    func testMigratingVersion5PreservesRecordsAndAddsEmptyDishesAndPhotoKeys() throws {
+        let old = try Database(path: tmpDir.appendingPathComponent("v5.db").path)
+        try old.exec(Migrations.v1); try old.exec(Migrations.v2); try old.exec(Migrations.v3)
+        try old.exec(Migrations.v4); try old.exec(Migrations.v5)
+        try old.setUserVersion(5)
+        try old.exec("""
+            INSERT INTO shops (id, name, prov, city, date, created_at) VALUES (7, '老店', '广东', '广州', '2026-11-30', 0);
+            INSERT INTO dances (id, date, studio, minutes, created_at) VALUES (9, '2026-11-30', '老舞房', 85, 0);
+            """)
+        try Migrations.migrate(old)
+        try Migrations.migrate(old)
+        XCTAssertEqual(old.userVersion(), 6)
+        let state = try Store(db: old, blobs: blobs).getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.first?.id, 7)
+        XCTAssertEqual(state.shops.first?.dishes, [])
+        XCTAssertEqual(state.shops.first?.photoUrls, [])
+        XCTAssertEqual(state.dances.first?.id, 9)
+        XCTAssertEqual(state.dances.first?.photoUrls, [])
+    }
+
+    func testAddAndUpdateShopDishesAreSanitizedTrimmedDedupedAndCapped() throws {
+        let add = try store.addShop(AddShopRequest(name: "橙子店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29",
+                                                     dishes: [" 牛肉 ", "牛肉", "", "  ", String(repeating: "字", count: 31)]), today: "2026-11-30")
+        var state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.first { $0.id == add.id }?.dishes, ["牛肉"])
+
+        let manyDishes = (1...15).map { "菜\($0)" }
+        _ = try store.updateShop(UpdateShopRequest(id: add.id, name: "橙子店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29", dishes: manyDishes), today: "2026-11-30")
+        state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.first { $0.id == add.id }?.dishes.count, 12)
+
+        // Omitting dishes on a further update must leave the existing list untouched.
+        _ = try store.updateShop(UpdateShopRequest(id: add.id, name: "橙子店", prov: "广东", city: "广州", cat: "other", stars: 5, date: "2026-11-29"), today: "2026-11-30")
+        state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.first { $0.id == add.id }?.dishes.count, 12, "未传 dishes 应保持原值")
+    }
+
+    func testAddShopMultiPhotoCapsAtSixAndFirstBecomesLegacyPhotoUrl() throws {
+        let photos = (1...8).map { PhotoUpload(base64: Data("photo-\($0)".utf8).base64EncodedString(), type: "image/png") }
+        let add = try store.addShop(AddShopRequest(name: "多图店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29", photos: photos), today: "2026-11-30")
+        let shop = try XCTUnwrap(store.getState(today: "2026-11-30").shops.first { $0.id == add.id })
+        XCTAssertEqual(shop.photoUrls.count, 6, "应按上限截断为 6 张")
+        XCTAssertEqual(shop.photoUrl, shop.photoUrls.first)
+    }
+
+    func testUpdateShopKeptPhotoUrlsFiltersForeignUrlsAndDeletesUnkeptBlobs() throws {
+        let photos = (1...3).map { PhotoUpload(base64: Data("photo-\($0)".utf8).base64EncodedString(), type: "image/png") }
+        let add = try store.addShop(AddShopRequest(name: "保留测试店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29", photos: photos), today: "2026-11-30")
+        let before = try XCTUnwrap(store.getState(today: "2026-11-30").shops.first { $0.id == add.id })
+        XCTAssertEqual(before.photoUrls.count, 3)
+        let keepFirst = [before.photoUrls[0]]
+        let unkeptKeys = before.photoUrls.dropFirst().map { String($0.dropFirst("./blobs/".count)) }
+        for key in unkeptKeys { XCTAssertTrue(blobs.exists(key)) }
+
+        _ = try store.updateShop(UpdateShopRequest(id: add.id, name: "保留测试店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29",
+                                                      keptPhotoUrls: keepFirst + ["./blobs/not-mine-key"],
+                                                      newPhotos: [PhotoUpload(base64: Data("photo-new".utf8).base64EncodedString())]), today: "2026-11-30")
+        let after = try XCTUnwrap(store.getState(today: "2026-11-30").shops.first { $0.id == add.id })
+        XCTAssertEqual(after.photoUrls.count, 2, "伪造的外部 URL 必须被过滤，不计入")
+        XCTAssertEqual(after.photoUrls.first, keepFirst.first)
+        for key in unkeptKeys { XCTAssertFalse(blobs.exists(key), "未保留的旧图应被删除") }
+    }
+
+    func testAddAndUpdateDancePhotosAndDeleteDanceCleansUpBlobs() throws {
+        let photos = [PhotoUpload(base64: Data("dance-photo-1".utf8).base64EncodedString(), type: "image/png")]
+        let add = try store.addDance(AddDanceRequest(date: "2026-11-29", minutes: 60, photos: photos), today: "2026-11-30")
+        var dance = try XCTUnwrap(store.getState(today: "2026-11-30").dances.first { $0.id == add.id })
+        XCTAssertEqual(dance.photoUrls.count, 1)
+        let firstKey = String(dance.photoUrls[0].dropFirst("./blobs/".count))
+        XCTAssertTrue(blobs.exists(firstKey))
+
+        _ = try store.updateDance(UpdateDanceRequest(id: add.id, date: "2026-11-29", minutes: 60,
+                                                        keptPhotoUrls: [], newPhotos: [PhotoUpload(base64: Data("dance-photo-2".utf8).base64EncodedString())]), today: "2026-11-30")
+        dance = try XCTUnwrap(store.getState(today: "2026-11-30").dances.first { $0.id == add.id })
+        XCTAssertEqual(dance.photoUrls.count, 1)
+        XCTAssertFalse(blobs.exists(firstKey), "换图后旧图应被清理")
+        let secondKey = String(dance.photoUrls[0].dropFirst("./blobs/".count))
+        XCTAssertTrue(blobs.exists(secondKey))
+
+        _ = try store.deleteDance(DeleteDanceRequest(id: add.id))
+        XCTAssertFalse(blobs.exists(secondKey), "删除练舞记录应清理其全部照片")
+    }
+
+    func testRestoreAcceptsLegacyVersion1BackupMissingDishesAndPhotoKeys() throws {
+        let legacyShopDict: [String: Any] = [
+            "id": 1, "name": "老版本店", "prov": "广东", "city": "广州", "address": "",
+            "cat": "other", "stars": 4, "date": "2026-11-29", "note": "",
+            "photoKey": NSNull(), "isSeed": false, "createdAt": Int64(0),
+        ]
+        let legacyDanceDict: [String: Any] = [
+            "id": 2, "date": "2026-11-29", "minutes": 45, "studio": "老舞房", "style": "",
+            "timeText": "", "note": "", "isSeed": false, "address": "", "city": "", "createdAt": Int64(0),
+        ]
+        let backupDict: [String: Any] = [
+            "shops": [legacyShopDict], "wishlist": [], "cards": [], "dances": [legacyDanceDict],
+            "moods": [], "customProvs": [], "todayDraws": [],
+        ]
+        let manifestDict: [String: Any] = [
+            "version": 1, "exportedAtMs": Int64(1_000), "shopCount": 1, "wishCount": 0, "cardCount": 0,
+            "danceCount": 1, "moodCount": 0, "customProvCount": 0, "todayDrawCount": 0,
+        ]
+        let legacyZip = BackupArchive.build([
+            BackupArchive.Entry(name: "manifest.json", data: try JSONSerialization.data(withJSONObject: manifestDict)),
+            BackupArchive.Entry(name: "backup.json", data: try JSONSerialization.data(withJSONObject: backupDict)),
+        ])
+
+        let inspection = try store.inspectBackupZipData(legacyZip)
+        XCTAssertEqual(inspection.shopCount, 1)
+        XCTAssertEqual(inspection.danceCount, 1)
+
+        let result = try store.restoreBackupZipData(legacyZip, nowMs: 2_000)
+        XCTAssertTrue(result.ok)
+        let state = try store.getState(today: "2026-11-30")
+        XCTAssertEqual(state.shops.first?.dishes, [], "v1 备份缺失 dishes 应兜底为空数组")
+        XCTAssertEqual(state.shops.first?.photoUrls, [])
+        XCTAssertEqual(state.dances.first?.photoUrls, [])
+    }
+
+    func testExportBackupRoundTripsMultiPhotoShopAndDanceThroughV2() throws {
+        let shopPhotos = [PhotoUpload(base64: Data("shop-a".utf8).base64EncodedString()), PhotoUpload(base64: Data("shop-b".utf8).base64EncodedString())]
+        let shop = try store.addShop(AddShopRequest(name: "多图回滚店", prov: "广东", city: "广州", cat: "other", stars: 4, date: "2026-11-29", dishes: ["牛肉"], photos: shopPhotos), today: "2026-11-30")
+        let dancePhotos = [PhotoUpload(base64: Data("dance-a".utf8).base64EncodedString())]
+        let dance = try store.addDance(AddDanceRequest(date: "2026-11-29", minutes: 60, photos: dancePhotos), today: "2026-11-30")
+
+        let exported = try store.exportBackupZipData(nowMs: 1_000)
+        let entries = try BackupArchive.read(exported)
+        let manifestDict = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(entries["manifest.json"])) as? [String: Any])
+        XCTAssertEqual(manifestDict["version"] as? Int, 2)
+
+        let inspection = try store.inspectBackupZipData(exported)
+        XCTAssertEqual(inspection.blobCount, 3, "店铺 2 张 + 跳舞 1 张去重后应共 3 个 blob")
+
+        // Mutate live DB, then restore, and verify multi-photo data survives the round trip.
+        _ = try store.addShop(AddShopRequest(name: "会被清掉的店", prov: "湖南", city: "长沙", cat: "other", stars: 3, date: "2026-11-29"), today: "2026-11-30")
+        _ = try store.restoreBackupZipData(exported, nowMs: 2_000)
+
+        let state = try store.getState(today: "2026-11-30")
+        let restoredShop = try XCTUnwrap(state.shops.first { $0.id == shop.id })
+        XCTAssertEqual(restoredShop.dishes, ["牛肉"])
+        XCTAssertEqual(restoredShop.photoUrls.count, 2)
+        let restoredDance = try XCTUnwrap(state.dances.first { $0.id == dance.id })
+        XCTAssertEqual(restoredDance.photoUrls.count, 1)
     }
 }

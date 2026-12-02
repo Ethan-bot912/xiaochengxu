@@ -17,6 +17,8 @@ public struct ShopOut: Codable, Equatable {
     public let note: String
     public let photoUrl: String?
     public let isSeed: Bool
+    public let dishes: [String]
+    public let photoUrls: [String]
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
@@ -31,6 +33,8 @@ public struct ShopOut: Codable, Equatable {
         try values.encode(note, forKey: .note)
         try values.encode(photoUrl, forKey: .photoUrl)
         try values.encode(isSeed, forKey: .isSeed)
+        try values.encode(dishes, forKey: .dishes)
+        try values.encode(photoUrls, forKey: .photoUrls)
     }
 }
 
@@ -65,6 +69,16 @@ public struct DanceOut: Codable, Equatable {
     public let isSeed: Bool
     public let address: String
     public let city: String
+    public let photoUrls: [String]
+}
+
+/// A photo supplied by the client for a new upload -- `base64` is raw (not
+/// data-URI prefixed) image bytes, `type` is its MIME type (defaults to
+/// `image/jpeg` when omitted, matching the legacy single-photo fields).
+public struct PhotoUpload: Codable, Equatable {
+    public let base64: String
+    public let type: String?
+    public init(base64: String, type: String? = nil) { self.base64 = base64; self.type = type }
 }
 
 /// `createdAt` is new on the iOS port's wire shape vs. the original moodOut
@@ -130,10 +144,12 @@ public struct AddShopRequest: Codable {
     public let photoType: String?
     public let wishId: Int?
     public let address: String?
-    public init(name: String, prov: String, city: String, cat: String, stars: Int, date: String, note: String? = nil, photoBase64: String? = nil, photoType: String? = nil, wishId: Int? = nil, address: String? = nil) {
+    public let dishes: [String]?
+    public let photos: [PhotoUpload]?
+    public init(name: String, prov: String, city: String, cat: String, stars: Int, date: String, note: String? = nil, photoBase64: String? = nil, photoType: String? = nil, wishId: Int? = nil, address: String? = nil, dishes: [String]? = nil, photos: [PhotoUpload]? = nil) {
         self.name = name; self.prov = prov; self.city = city; self.cat = cat; self.stars = stars
         self.date = date; self.note = note; self.photoBase64 = photoBase64; self.photoType = photoType; self.wishId = wishId
-        self.address = address
+        self.address = address; self.dishes = dishes; self.photos = photos
     }
 }
 public struct AddShopResponse: Codable, Equatable {
@@ -165,10 +181,13 @@ public struct UpdateShopRequest: Codable {
     public let photoType: String?
     public let removePhoto: Bool?
     public let address: String?
-    public init(id: Int, name: String, prov: String, city: String, cat: String, stars: Int, date: String, note: String? = nil, photoBase64: String? = nil, photoType: String? = nil, removePhoto: Bool? = nil, address: String? = nil) {
+    public let dishes: [String]?
+    public let keptPhotoUrls: [String]?
+    public let newPhotos: [PhotoUpload]?
+    public init(id: Int, name: String, prov: String, city: String, cat: String, stars: Int, date: String, note: String? = nil, photoBase64: String? = nil, photoType: String? = nil, removePhoto: Bool? = nil, address: String? = nil, dishes: [String]? = nil, keptPhotoUrls: [String]? = nil, newPhotos: [PhotoUpload]? = nil) {
         self.id = id; self.name = name; self.prov = prov; self.city = city; self.cat = cat; self.stars = stars
         self.date = date; self.note = note; self.photoBase64 = photoBase64; self.photoType = photoType; self.removePhoto = removePhoto
-        self.address = address
+        self.address = address; self.dishes = dishes; self.keptPhotoUrls = keptPhotoUrls; self.newPhotos = newPhotos
     }
 }
 
@@ -222,10 +241,12 @@ public struct AddDanceRequest: Codable {
     public let note: String?
     public let address: String?
     public let city: String?
-    public init(date: String, minutes: Int, studio: String? = nil, style: String? = nil, timeText: String? = nil, note: String? = nil, address: String? = nil, city: String? = nil) {
+    public let photos: [PhotoUpload]?
+    public init(date: String, minutes: Int, studio: String? = nil, style: String? = nil, timeText: String? = nil, note: String? = nil, address: String? = nil, city: String? = nil, photos: [PhotoUpload]? = nil) {
         self.date = date; self.minutes = minutes; self.studio = studio; self.style = style; self.timeText = timeText; self.note = note
         self.address = address
         self.city = city
+        self.photos = photos
     }
 }
 public struct AddDanceResponse: Codable, Equatable { public let id: Int }
@@ -242,9 +263,12 @@ public struct UpdateDanceRequest: Codable {
     public let style: String?
     public let timeText: String?
     public let note: String?
-    public init(id: Int, date: String, minutes: Int, studio: String? = nil, city: String? = nil, address: String? = nil, style: String? = nil, timeText: String? = nil, note: String? = nil) {
+    public let keptPhotoUrls: [String]?
+    public let newPhotos: [PhotoUpload]?
+    public init(id: Int, date: String, minutes: Int, studio: String? = nil, city: String? = nil, address: String? = nil, style: String? = nil, timeText: String? = nil, note: String? = nil, keptPhotoUrls: [String]? = nil, newPhotos: [PhotoUpload]? = nil) {
         self.id = id; self.date = date; self.minutes = minutes; self.studio = studio; self.city = city
         self.address = address; self.style = style; self.timeText = timeText; self.note = note
+        self.keptPhotoUrls = keptPhotoUrls; self.newPhotos = newPhotos
     }
 }
 
