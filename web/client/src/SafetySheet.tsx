@@ -117,6 +117,49 @@ function SignGuide({
   );
 }
 
+function UpdateGuide() {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <section className="safety-block safety-guide" aria-label="安装包更新教程">
+      <button
+        type="button"
+        className="safety-guide-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <h3 className="hand">收到新安装包怎么更新（手机发包 / 升级不丢数据）</h3>
+        <span aria-hidden="true" className={`safety-guide-chevron ${expanded ? "open" : ""}`}>
+          ⌄
+        </span>
+      </button>
+      {expanded ? (
+        <div className="safety-guide-body">
+          <div className="safety-guide-item safety-guide-danger">
+            <h4>① 更新原则</h4>
+            <p>
+              不管是手机收到新安装包（.ipa），还是连电脑更新，都要用<strong>原来的 Apple ID 和 Bundle ID（安装包标识）</strong>，
+              保持原来的签名团队，直接覆盖安装。<strong>千万别先卸载桌面上的旧 App</strong>，这样才能保留本地记录和照片。
+            </p>
+          </div>
+          <div className="safety-guide-item">
+            <h4>② 先备份一份</h4>
+            <p>升级前先点安全中心里的「导出备份包(.zip)」，把备份包存到网盘或微信，多一层保险。</p>
+          </div>
+          <div className="safety-guide-item">
+            <h4>③ 手机上收到 .ipa 后怎么装</h4>
+            <ol className="safety-guide-steps">
+              <li>在 AltStore、SideStore 或原来的开发者签名工具里导入新 .ipa，直接覆盖安装。</li>
+              <li>也可以把手机连到电脑，在原来的 Xcode 项目中选中这台手机，按 <kbd>⌘+R</kbd> 直接覆盖运行。</li>
+              <li>装完直接点桌面上原来的果小橙图标打开。</li>
+            </ol>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function BackupBlock({
   status,
   showToast,
@@ -352,6 +395,7 @@ export function SafetySheet({
           <>
             <SignCountdown status={status} />
             <SignGuide status={status} initialExpandGuide={initialExpandGuide} />
+            <UpdateGuide />
             <BackupBlock status={status} showToast={showToast} onRestored={onRestored} />
             <ReminderSwitches status={status} showToast={showToast} />
           </>

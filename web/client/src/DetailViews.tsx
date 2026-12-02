@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useLayerFocus } from "./useLayerFocus";
+import catPeek from "./assets/cat-peek.webp";
+import girlCatOrange from "./assets/girl-cat-orange.webp";
+import orangeWhole from "./assets/orange-whole.webp";
 
 // ---------- PhotoLightbox ----------
 
@@ -280,6 +283,160 @@ function SeedTagLocal() {
   return <span className="seed-tag">示例</span>;
 }
 
+// ---------- TimelineCardModal ----------
+
+export type TimelinePreviewEntry =
+  | { kind: "eat"; iso: string; title: string; catName: string; catImg: string; stars: number; city: string; address?: string; note?: string; dishes?: string[]; photoUrls?: string[]; }
+  | { kind: "dance"; iso: string; studio: string; minutes: number; style?: string; timeText?: string; city?: string; address?: string; note?: string; photoUrls?: string[]; }
+  | { kind: "card"; iso: string; name: string; faceImg?: string; moodWord: string; tags: string[]; }
+  | { kind: "mood"; iso: string; word: string; faceImg?: string; note?: string; };
+
+const TIMELINE_PREVIEW_LABELS = { eat: "吃一顿", dance: "跳舞", card: "每日一卡", mood: "心情" };
+
+export function TimelineCardModal({
+  entry,
+  close,
+  covered,
+  onOpenPhoto,
+}: {
+  entry: TimelinePreviewEntry;
+  close: () => void;
+  covered: boolean;
+  onOpenPhoto: (urls: string[], index: number, title?: string) => void;
+}) {
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const focus = useLayerFocus(covered, () => closeButton.current);
+  const label = TIMELINE_PREVIEW_LABELS[entry.kind];
+  const dateText = new Date(entry.iso).toLocaleDateString("zh-CN", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    weekday: "long",
+    timeZone: "UTC",
+  });
+
+  let title: string;
+  let art: string | undefined;
+  let facts: [string, string | undefined][];
+  let chips: string[] | undefined;
+  let photos: string[] | undefined;
+
+  switch (entry.kind) {
+    case "eat":
+      title = entry.title;
+      art = entry.catImg;
+      facts = [["分类", entry.catName], ["城市", entry.city], ["地址", entry.address], ["备注", entry.note]];
+      chips = entry.dishes;
+      photos = entry.photoUrls;
+      break;
+    case "dance":
+      title = entry.studio || "练舞记录";
+      art = orangeWhole;
+      facts = [
+        ["时长", `${entry.minutes} 分钟`], ["舞种", entry.style], ["时间段", entry.timeText],
+        ["城市", entry.city], ["地址", entry.address], ["备注", entry.note],
+      ];
+      photos = entry.photoUrls;
+      break;
+    case "card":
+      title = entry.name;
+      art = entry.faceImg;
+      facts = [["心情", entry.moodWord]];
+      chips = entry.tags;
+      break;
+    case "mood":
+      title = entry.word;
+      art = entry.faceImg;
+      facts = [["备注", entry.note]];
+      break;
+  }
+
+  const visibleFacts = facts.filter(([, value]) => value);
+
+  return (
+    <div
+      {...focus}
+      className="sheet tl-preview-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${label} · ${title}`}
+      inert={covered}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <div className="tl-preview-card">
+        <div className="tl-preview-head">
+          <time className="tl-preview-date" dateTime={entry.iso}>{dateText}</time>
+          <span className={`tl-preview-badge ${entry.kind}`}>{label}</span>
+          <button
+            type="button"
+            className="sheet-close tl-preview-close"
+            ref={closeButton}
+            aria-label="关闭"
+            onClick={close}
+          >
+            ×
+          </button>
+        </div>
+        <div className="tl-preview-body">
+          {art ? <img className="tl-preview-art" src={art} alt="" /> : null}
+          <h2 className="hand tl-preview-title">{title}</h2>
+          {entry.kind === "eat" ? (
+            <p className="tl-preview-stars">
+              {entry.stars > 0 ? (
+                <>
+                  <span className="sr-only">{entry.stars} 星</span>
+                  <span aria-hidden="true">{"★".repeat(entry.stars)}</span>
+                </>
+              ) : "未评分"}
+            </p>
+          ) : null}
+          {visibleFacts.length > 0 ? (
+            <dl className="tl-preview-facts">
+              {visibleFacts.map(([name, value]) => (
+                <div className="tl-preview-row" key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {chips && chips.length > 0 ? (
+            <div className="dish-chips" role="group" aria-label={entry.kind === "eat" ? "推荐菜" : "标签"}>
+              {chips.map((chip, i) => (
+                <span className="dish-chip" key={`${i}-${chip}`}>{chip}</span>
+              ))}
+            </div>
+          ) : null}
+          {photos && photos.length > 0 ? (
+            <div className="photo-grid" role="group" aria-label="照片">
+              {photos.map((url, i, urls) => (
+                <button
+                  key={`${i}-${url}`}
+                  type="button"
+                  className="photo-grid-thumb"
+                  aria-label={`查看第 ${i + 1} 张照片`}
+                  aria-haspopup="dialog"
+                  onClick={() => onOpenPhoto(urls, i, title)}
+                >
+                  <img src={url} alt="" />
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <button type="button" className="sheet-done tl-preview-done" onClick={close}>
+          合上小卡片
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ---------- SearchSheet ----------
 
 export type SearchShop = {
@@ -480,17 +637,21 @@ export function SearchSheet({
     >
       <div className="sheet-grabber" aria-hidden="true" />
       <div className="sheet-form-body search-sheet-body">
-        <button
-          type="button"
-          className="sheet-close"
-          ref={closeButton}
-          aria-label="关闭"
-          style={{ minWidth: 44, minHeight: 44 }}
-          onClick={close}
-        >
-          ×
-        </button>
-        <h2 className="hand">搜索</h2>
+        <img className="search-sheet-art" src={girlCatOrange} alt="" aria-hidden="true" />
+        <div className="search-sheet-head" style={{ display: "flex", alignItems: "center" }}>
+          <h2 className="hand">搜索</h2>
+          <img className="search-sheet-cat" src={catPeek} alt="" width={36} />
+          <button
+            type="button"
+            className="sheet-close search-close-inline"
+            ref={closeButton}
+            aria-label="关闭"
+            style={{ position: "static", marginInlineStart: "auto", minWidth: 44, minHeight: 44 }}
+            onClick={close}
+          >
+            ×
+          </button>
+        </div>
         <div className="search-input-row">
           <input
             ref={inputRef}

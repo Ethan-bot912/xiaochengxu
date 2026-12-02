@@ -15,6 +15,8 @@ import {
   SearchSheet,
   DanceDetailSheet,
   PhotoLightbox,
+  TimelineCardModal,
+  type TimelinePreviewEntry,
   type SearchShop,
   type SearchWish,
   type SearchDance,
@@ -395,9 +397,31 @@ function EditAct({ label, onEdit }: { label: string; onEdit: () => void }) {
   );
 }
 
+const DANCE_SWIPE_WIDTH = 84;
+
 function DanceRecLine({ d, seedTag, onDelete, onEdit, onOpenDetail }: { d: Dance; seedTag?: boolean; onDelete?: () => void; onEdit?: () => void; onOpenDetail?: (d: Dance) => void }) {
   const dt = parseIso(d.date);
   const [expanded, setExpanded] = useState(false);
+  const [swipeOpen, setSwipeOpen] = useState(false);
+  const [dragOffset, setDragOffset] = useState<number | null>(null);
+  const [armed, setArmed] = useState(false);
+  const swipeRow = useRef<HTMLDivElement>(null);
+  const pointer = useRef<{ id: number; x: number; y: number; horizontal: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const closeSwipe = () => {
+    setSwipeOpen(false);
+    setArmed(false);
+  };
+  useEffect(() => {
+    if (!swipeOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!swipeRow.current?.contains(event.target as Node)) closeSwipe();
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [swipeOpen]);
+
+  const offset = dragOffset ?? (swipeOpen ? -DANCE_SWIPE_WIDTH : 0);
   const detail = [d.address, d.note].filter(Boolean).join(" · ");
   const photoCount = d.photoUrls?.length ?? 0;
   const handleActivate = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -411,33 +435,109 @@ function DanceRecLine({ d, seedTag, onDelete, onEdit, onOpenDetail }: { d: Dance
   };
   return (
     <div className="dance-rec">
-      <div className="dr-head">
-        <span className="dr-dot" />
-        <button
-          type="button"
-          className="dr-title dr-title-btn"
-          onClick={handleActivate}
+      <div className="dance-rec-swipe" ref={swipeRow} onKeyDown={(event) => {
+        if (!onDelete) return;
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          setSwipeOpen(true);
+        } else if (event.key === "Escape" && swipeOpen) {
+          closeSwipe();
+        }
+      }}>
+        <div
+          className={`dance-rec-track${dragOffset !== null ? " dragging" : ""}`}
+          style={onDelete ? { transform: `translateX(${offset}px)` } : undefined}
+          onPointerDown={(event) => {
+            if (!onDelete || !event.isPrimary || event.button !== 0) return;
+            suppressClick.current = false;
+            pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, horizontal: false };
+          }}
+          onPointerMove={(event) => {
+            const active = pointer.current;
+            if (!active || active.id !== event.pointerId) return;
+            const dx = event.clientX - active.x;
+            const dy = event.clientY - active.y;
+            if (!active.horizontal) {
+              if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx)) pointer.current = null;
+              if (Math.abs(dx) < 10 || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
+              active.horizontal = true;
+              suppressClick.current = true;
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }
+            const start = swipeOpen ? -DANCE_SWIPE_WIDTH : 0;
+            setDragOffset(Math.max(-DANCE_SWIPE_WIDTH, Math.min(0, start + dx)));
+          }}
+          onPointerUp={(event) => {
+            const active = pointer.current;
+            if (!active || active.id !== event.pointerId) return;
+            pointer.current = null;
+            if (!active.horizontal) return;
+            const dx = event.clientX - active.x;
+            if (swipeOpen && dx > 28) closeSwipe();
+            else if (!swipeOpen && dx < -28) setSwipeOpen(true);
+            setDragOffset(null);
+          }}
+          onLostPointerCapture={(event) => {
+            if (event.target === event.currentTarget && pointer.current?.id === event.pointerId) {
+              pointer.current = null;
+              setDragOffset(null);
+            }
+          }}
+          onPointerCancel={(event) => {
+            if (pointer.current?.id === event.pointerId) {
+              pointer.current = null;
+              setDragOffset(null);
+            }
+          }}
+          onClickCapture={(event) => {
+            if (suppressClick.current && event.detail > 0) {
+              event.stopPropagation();
+              suppressClick.current = false;
+            } else if (swipeOpen) {
+              event.stopPropagation();
+              closeSwipe();
+            }
+          }}
         >
-          {dt.getMonth() + 1} 月 {dt.getDate()} 日 周{DOW_NAMES[dt.getDay()]}
-          {d.timeText ? ` · ${d.timeText}` : ""}
-          {d.studio ? ` · ${d.studio}` : ""}
-          {seedTag && d.isSeed ? <SeedTag /> : null}
-        </button>
-        <div className="row-actions">
-          <MapPin query={d.studio} city={d.city} address={d.address} />
-          {onEdit ? <EditAct label="编辑这条跳舞记录" onEdit={onEdit} /> : null}
-          {onDelete ? <DeleteAct label="删除这条跳舞记录" onDelete={onDelete} /> : null}
+          <div className="dr-head">
+            <span className="dr-dot" />
+            <button
+              type="button"
+              className="dr-title dr-title-btn"
+              onClick={handleActivate}
+            >
+              {dt.getMonth() + 1} 月 {dt.getDate()} 日 周{DOW_NAMES[dt.getDay()]}
+              {d.timeText ? ` · ${d.timeText}` : ""}
+              {d.studio ? ` · ${d.studio}` : ""}
+              {seedTag && d.isSeed ? <SeedTag /> : null}
+            </button>
+            {onEdit ? <div className="row-actions"><EditAct label="编辑这条跳舞记录" onEdit={onEdit} /></div> : null}
+          </div>
+          <button type="button" className="dr-tags dr-tags-btn" onClick={handleActivate}>
+            跳了 {durText(d.minutes)}
+            {d.style ? ` · ${d.style}` : ""}
+            {d.city ? ` · ${d.city}` : ""}
+            {photoCount > 0 ? ` · ${photoCount} 张照片` : ""}
+          </button>
+          {!onOpenDetail && detail ? (
+            <div className={`dr-detail${expanded ? " expanded" : ""}`}>{detail}</div>
+          ) : null}
         </div>
+        {onDelete ? (
+          <button
+            type="button"
+            className={`dance-swipe-del${armed ? " armed" : ""}`}
+            inert={!swipeOpen || dragOffset !== null}
+            aria-label={armed ? "确认删除这条跳舞记录" : "删除这条跳舞记录"}
+            onClick={() => {
+              if (armed) { closeSwipe(); onDelete(); }
+              else setArmed(true);
+            }}
+          >
+            {armed ? "确认删除" : "删除"}
+          </button>
+        ) : null}
       </div>
-      <button type="button" className="dr-tags dr-tags-btn" onClick={handleActivate}>
-        跳了 {durText(d.minutes)}
-        {d.style ? ` · ${d.style}` : ""}
-        {d.city ? ` · ${d.city}` : ""}
-        {photoCount > 0 ? ` · ${photoCount} 张照片` : ""}
-      </button>
-      {!onOpenDetail && detail ? (
-        <div className={`dr-detail${expanded ? " expanded" : ""}`}>{detail}</div>
-      ) : null}
     </div>
   );
 }
@@ -542,13 +642,14 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [focusShopId, setFocusShopId] = useState<number | null>(null);
   const [detailDance, setDetailDance] = useState<Dance | null>(null);
+  const [timelinePreview, setTimelinePreview] = useState<TimelinePreviewEntry | null>(null);
   const [lightbox, setLightbox] = useState<{ urls: string[]; index: number; title?: string } | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const safetyStatus = useQuery({ queryKey: ["safetyStatus"], queryFn: getSafetyStatus });
   const [signAlertDismissed, setSignAlertDismissed] = useState(false);
   const [safetyInitialExpandGuide, setSafetyInitialExpandGuide] = useState(false);
   const otherModalOpen = Boolean(
-    sheet || viewerCard || mapPlace || celebrate || safetyOpen || searchOpen || detailDance || lightbox,
+    sheet || viewerCard || mapPlace || celebrate || safetyOpen || searchOpen || detailDance || timelinePreview || lightbox,
   );
   const signDaysLeft = safetyStatus.data?.signDaysLeft;
   const showSignExpiryModal =
@@ -565,8 +666,6 @@ export function App() {
   }, [modalOpen]);
   const [mapProv, setMapProv] = useState<string>("guangdong");
   const [mapCity, setMapCity] = useState<string>("全部");
-  const [focusDanceIso, setFocusDanceIso] = useState<string | null>(null);
-  const [boxOpenSignal, setBoxOpenSignal] = useState(0);
   const toastTimer = useRef<number | null>(null);
   const dismissCelebrate = useCallback(() => setCelebrate(null), []);
   const sheetToken = useRef(0);
@@ -678,7 +777,6 @@ export function App() {
 
   const goTab = (t: Tab, silent?: boolean) => {
     if (t !== tab) haptic("selection");
-    if (!silent && t === "dance") setFocusDanceIso(null);
     if (t === tab) scrollToPageTop();
     setTab(t);
     if (silent) return;
@@ -732,8 +830,6 @@ export function App() {
               goTab("map");
             }}
             goDance={() => goTab("dance")}
-            onOpenDance={(d) => setDetailDance(d)}
-            boxOpenSignal={boxOpenSignal}
             bannerDismissed={bannerDismissed}
             setBannerDismissed={setBannerDismissed}
           />
@@ -754,21 +850,7 @@ export function App() {
         ) : tab === "timeline" ? (
           <TimelineView
             data={data}
-            goHome={() => goTab("home", true)}
-            goMapCity={(prov, city) => {
-              setMapProv(prov);
-              setMapCity(city);
-              goTab("map", true);
-            }}
-            goDanceDay={(iso) => {
-              setFocusDanceIso(iso);
-              goTab("dance", true);
-            }}
-            goCard={(card) => {
-              goTab("home", true);
-              setBoxOpenSignal((n) => n + 1);
-              setViewerCard(card);
-            }}
+            onPreviewEntry={setTimelinePreview}
             openSheet={openSheet}
             showToast={showToast}
           />
@@ -777,7 +859,6 @@ export function App() {
             data={data}
             openSheet={openSheet}
             showToast={showToast}
-            focusIso={focusDanceIso}
             onOpenDance={(d) => setDetailDance(d)}
           />
         )}
@@ -806,7 +887,7 @@ export function App() {
           <FormSheet
             key={sheet.token}
             close={requestCloseSheet}
-            covered={Boolean(viewerCard || mapPlace || celebrate || searchOpen || detailDance || lightbox)}
+            covered={Boolean(viewerCard || mapPlace || celebrate || searchOpen || detailDance || timelinePreview || lightbox)}
           >
             {sheet.kind === "shop" ? (
               <ShopForm
@@ -840,7 +921,7 @@ export function App() {
           card={viewerCard}
           close={() => setViewerCard(null)}
           showToast={showToast}
-          covered={Boolean(mapPlace || celebrate || searchOpen || detailDance || lightbox)}
+          covered={Boolean(mapPlace || celebrate || searchOpen || detailDance || timelinePreview || lightbox)}
         />
       ) : null}
 
@@ -866,7 +947,7 @@ export function App() {
               setSafetyOpen(false);
               setSafetyInitialExpandGuide(false);
             }}
-            covered={Boolean(viewerCard || mapPlace || celebrate || searchOpen || detailDance || lightbox)}
+            covered={Boolean(viewerCard || mapPlace || celebrate || searchOpen || detailDance || timelinePreview || lightbox)}
             showToast={showToast}
             initialExpandGuide={safetyInitialExpandGuide}
           />
@@ -923,7 +1004,7 @@ export function App() {
             }))}
             moods={(state.data?.moods ?? []).map((m): SearchMood => ({ id: m.id, word: m.word, note: m.note }))}
             close={() => setSearchOpen(false)}
-            covered={Boolean(viewerCard || mapPlace || celebrate || detailDance || lightbox)}
+            covered={Boolean(viewerCard || mapPlace || celebrate || detailDance || timelinePreview || lightbox)}
             onPickShop={pickSearchShop}
             onPickWish={pickSearchWish}
             onPickDance={pickSearchDance}
@@ -938,7 +1019,7 @@ export function App() {
           <DanceDetailSheet
             dance={detailDance}
             close={() => setDetailDance(null)}
-            covered={Boolean(viewerCard || mapPlace || celebrate || lightbox)}
+            covered={Boolean(viewerCard || mapPlace || celebrate || timelinePreview || lightbox)}
             onOpenPhoto={(urls, index) => setLightbox({ urls, index })}
             onEdit={() => {
               const d = detailDance;
@@ -954,6 +1035,17 @@ export function App() {
               });
             }}
             onOpenMap={(place) => setMapPlace(place)}
+          />
+        </>
+      ) : null}
+      {timelinePreview ? (
+        <>
+          <div className="scrim" onClick={() => setTimelinePreview(null)} aria-hidden="true" />
+          <TimelineCardModal
+            entry={timelinePreview}
+            covered={Boolean(lightbox)}
+            close={() => setTimelinePreview(null)}
+            onOpenPhoto={(urls, index, title) => setLightbox({ urls, index, title })}
           />
         </>
       ) : null}
@@ -984,8 +1076,6 @@ function HomeView({
   openSearch,
   goMap,
   goDance,
-  onOpenDance,
-  boxOpenSignal,
   bannerDismissed,
   setBannerDismissed,
 }: {
@@ -1000,8 +1090,6 @@ function HomeView({
   openSearch: () => void;
   goMap: (prov: string, city?: string) => void;
   goDance: () => void;
-  onOpenDance: (d: Dance) => void;
-  boxOpenSignal: number;
   bannerDismissed: boolean;
   setBannerDismissed: (v: boolean) => void;
 }) {
@@ -1042,9 +1130,6 @@ function HomeView({
   const emoticon = emoticons[emoticonIndex];
   const poolRef = useRef(Math.floor(Math.random() * CARD_POOL.length));
 
-  useEffect(() => {
-    if (boxOpenSignal > 0) setBoxOpen(true);
-  }, [boxOpenSignal]);
 
   useEffect(() => {
     const cycle = window.setInterval(() => {
@@ -1112,7 +1197,6 @@ function HomeView({
     return data.dances.filter((d) => d.date.startsWith(ym));
   }, [data.dances]);
   const miniWeeks = useMemo(() => buildWeeks(data.dances, 8).slice(-5), [data.dances]);
-  const recentDances = data.dances.slice(0, 2);
 
   const revealCard = (card: TodayDraw, repeated: boolean) => {
     drawEntry.current += 1;
@@ -1483,25 +1567,19 @@ function HomeView({
 
       {/* 跳舞的日子 */}
       <section aria-label="跳舞的日子" id="danceSection" className="xc-section sec-dancehome">
-        <div onClick={goDance}>
-          <SecHead title="跳舞的日子" note="点一点，打开舞蹈历 ›" />
-          <div className="heat-card">
-            <HeatGrid weeks={miniWeeks} withNums />
-            <div className="heat-meta">
-              <span>
-                本月跳了 <b>{monthDances.length}</b> 次 · 周三社团课 20:00–22:00 雷打不动
-              </span>
-              <HeatScale />
-            </div>
-            {recentDances.length ? (
-              <div className="dance-records">
-                {recentDances.map((d) => (
-                  <DanceRecLine key={d.id} d={d} onEdit={() => openSheet({ kind: "dance", editDance: d })} onOpenDetail={onOpenDance} />
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <SecHead title="跳舞的日子" note="点一点，打开舞蹈历 ›" onClick={goDance} />
+        <button type="button" className="heat-card dance-home-calendar" aria-label="打开舞蹈历" onClick={goDance}>
+          <HeatGrid weeks={miniWeeks} withNums />
+          <span className="heat-meta">
+            <span>
+              本月跳了 <b>{monthDances.length}</b> 次 · 周三社团课 20:00–22:00 雷打不动
+            </span>
+            <HeatScale />
+          </span>
+        </button>
+        <button type="button" className="want-add" onClick={() => openSheet({ kind: "dance" })}>
+          ＋ 记一次跳舞
+        </button>
       </section>
 
       {/* 想吃清单 */}
@@ -2117,18 +2195,12 @@ const TL_PREVIEW = 3;
 
 function TimelineView({
   data,
-  goMapCity,
-  goDanceDay,
-  goCard,
-  goHome,
+  onPreviewEntry,
   openSheet,
   showToast,
 }: {
   data: State;
-  goMapCity: (prov: string, city: string) => void;
-  goDanceDay: (iso: string) => void;
-  goCard: (c: Card) => void;
-  goHome: () => void;
+  onPreviewEntry: (entry: TimelinePreviewEntry) => void;
   openSheet: (s: Sheet) => void;
   showToast: (m: string) => void;
 }) {
@@ -2315,10 +2387,33 @@ function TimelineView({
   const entryCard = (e: TlEntry) => {
     const dt = parseIso(e.iso);
     const onClick = () => {
-      if (e.kind === "eat") goMapCity(e.shop.prov, cityOf(e.shop) || "全部");
-      else if (e.kind === "dance") goDanceDay(e.iso);
-      else if (e.kind === "card") goCard(e.card);
-      else goHome();
+      const { kind, iso } = e;
+      switch (kind) {
+        case "eat": {
+          const cat = CAT_MAP.get(e.shop.cat) ?? CAT_MAP.get("other")!;
+          onPreviewEntry({
+            kind, iso, title: e.shop.name, catName: cat.name, catImg: cat.img,
+            stars: e.shop.stars, city: e.shop.city, address: e.shop.address,
+            note: e.shop.note, dishes: e.shop.dishes, photoUrls: e.shop.photoUrls,
+          });
+          break;
+        }
+        case "dance":
+          onPreviewEntry({ ...e.dance, kind, iso });
+          break;
+        case "card":
+          onPreviewEntry({
+            kind, iso, name: e.card.name, faceImg: CARD_POOL[e.card.faceIndex]?.img,
+            moodWord: e.card.moodWord, tags: e.card.tags,
+          });
+          break;
+        case "mood":
+          onPreviewEntry({
+            kind, iso, word: e.mood.word, note: e.mood.note,
+            faceImg: MOOD_FACES.find((f) => f.word === e.mood.word)?.img ?? orangeWhole,
+          });
+          break;
+      }
     };
     if (e.kind === "mood") {
       const key = `mood-${e.iso}-${e.mood.id}`;
@@ -2327,8 +2422,9 @@ function TimelineView({
           <button
             type="button"
             className="tl-card-main"
-            aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的心情记录，点开去编辑`}
-            onClick={() => openSheet({ kind: "mood", editMood: e.mood })}
+            aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的心情记录，查看小卡片`}
+            aria-haspopup="dialog"
+            onClick={onClick}
           >
             <div className="tl-anchor">
               <div className="d">{dt.getDate()}</div>
@@ -2358,7 +2454,8 @@ function TimelineView({
         key={`${e.kind}-${e.iso}-${e.kind === "eat" ? e.shop.id : e.kind === "dance" ? e.dance.id : e.card.id}`}
         type="button"
         className="tl-card"
-        aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的记录，点开去看看`}
+        aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的记录，查看小卡片`}
+        aria-haspopup="dialog"
         onClick={onClick}
       >
         <div className="tl-anchor">
@@ -2568,32 +2665,21 @@ function DanceView({
   data,
   openSheet,
   showToast,
-  focusIso,
   onOpenDance,
 }: {
   data: State;
   openSheet: (s: Sheet) => void;
   showToast: (m: string) => void;
-  focusIso: string | null;
   onOpenDance: (d: Dance) => void;
 }) {
   const haptic = useContext(HapticContext);
   const [filterKeyword, setFilterKeyword] = useState("");
   const [filterStyle, setFilterStyle] = useState("全部");
   const queryClient = useQueryClient();
-  const recentWeeks = useMemo(() => buildWeeks(data.dances, 8), [data.dances]);
-  const archivedFocus = focusIso && focusIso < recentWeeks[0]!.start ? focusIso : null;
-  const weeks = useMemo(() => {
-    if (!archivedFocus) return recentWeeks;
-    const end = parseIso(archivedFocus);
-    end.setDate(end.getDate() + 21);
-    return buildWeeks(data.dances, 8, end);
-  }, [archivedFocus, data.dances, recentWeeks]);
+  const weeks = useMemo(() => buildWeeks(data.dances, 8), [data.dances]);
   const previewWeeks = weeks.slice(-4);
-  const [expanded, setExpanded] = useState(() => Boolean(focusIso && focusIso < recentWeeks[4]!.start));
+  const [expanded, setExpanded] = useState(false);
   const [pickedDate, setPickedDate] = useState<string | null>(null);
-  const highlightedDate = pickedDate ?? focusIso;
-  const focusRef = useRef<HTMLDivElement>(null);
 
   const deleteDanceMutation = useMutation({
     mutationFn: (id: number) => api.deleteDance({ id }),
@@ -2602,14 +2688,6 @@ function DanceView({
       showToast("删掉啦");
     },
   });
-
-  useEffect(() => {
-    if (!focusIso) return;
-    const t = window.setTimeout(() => {
-      focusRef.current?.querySelector(".heat-fold:not([inert]) .tl-focus")?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 100);
-    return () => window.clearTimeout(t);
-  }, [focusIso]);
 
   const rangeStart = weeks[0]?.start ?? todayIso();
   const end = parseIso(weeks[7]!.start);
@@ -2657,24 +2735,24 @@ function DanceView({
       </header>
 
       <section aria-label="舞蹈月历" className="xc-section sec-dance-cal" style={{ marginTop: 26 }}>
-        <div className={`heat-card dance-calendar${expanded ? " expanded" : ""}`} ref={focusRef}
+        <div className={`heat-card dance-calendar${expanded ? " expanded" : ""}`}
           onClick={expanded ? undefined : toggleCalendar}>
           <button type="button" className="heat-toggle" aria-expanded={expanded} aria-controls="dance-month-grid"
             onClick={(e) => { e.stopPropagation(); toggleCalendar(); }}>
-            <span className="hand">{archivedFocus ? "那段日子" : "跳舞的日子"}</span>
+            <span className="hand">跳舞的日子</span>
             <span>{expanded ? "收起月历" : "点开看近两个月"} <span className="heat-chevron" aria-hidden="true">⌄</span></span>
           </button>
           <div className="heat-fold heat-preview" inert={expanded}>
-            <div><HeatGrid weeks={previewWeeks} withNums focusIso={highlightedDate} onPick={pickDay} /></div>
+            <div><HeatGrid weeks={previewWeeks} withNums focusIso={pickedDate} onPick={pickDay} /></div>
           </div>
           <div className="heat-fold" id="dance-month-grid" inert={!expanded}>
             <div>
-              <HeatGrid weeks={weeks} withNums focusIso={highlightedDate} onPick={pickDay} />
+              <HeatGrid weeks={weeks} withNums focusIso={pickedDate} onPick={pickDay} />
             </div>
           </div>
           <div className="heat-meta">
             <span>
-              {archivedFocus ? "这段时间" : "近两个月"}跳了 <b>{inRange.length}</b> 次 · 累计{" "}
+              近两个月跳了 <b>{inRange.length}</b> 次 · 累计{" "}
               {Number.isInteger(totalHours) ? totalHours : totalHours.toFixed(1)} 小时
             </span>
             <HeatScale />
