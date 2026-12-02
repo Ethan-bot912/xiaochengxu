@@ -680,6 +680,21 @@ body {
 .map-note { min-height: 20px; padding: 2px 12px 6px; font-size: 12.5px; color: var(--ink-soft); }
 .map-note b { color: var(--orange-deep); font-weight: 500; }
 .map-card-link { cursor: pointer; }
+.map-note-link,
+.map-legend-next {
+  border: none;
+  background: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.map-note-link {
+  color: var(--orange-deep);
+  font-weight: 600;
+  padding: 4px 2px;
+}
 
 /* ---------- 舞蹈热力图 ---------- */
 .heat-card {
@@ -722,14 +737,32 @@ body {
 .heat-scale .sc-item { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 .heat-scale .sc-item i { width: 12px; height: 12px; border-radius: 3px; display: block; }
 .heat-scale .sc-item span { font-size: 9.5px; white-space: nowrap; }
-.dance-records { margin-top: 14px; border-top: 1.5px dashed var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.dance-records { margin-top: 14px; border-top: 1.5px dashed var(--line); padding-top: 4px; display: flex; flex-direction: column; gap: 0; }
 .dance-records.plain { margin-top: 0; border-top: none; padding-top: 0; }
-.dance-rec { display: flex; gap: 10px; align-items: flex-start; }
-.dance-rec .dr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; margin-top: 6px; }
+.dance-rec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 2px;
+  border-bottom: 1.5px dashed var(--line);
+  cursor: pointer;
+}
+.dance-rec:last-child { border-bottom: none; }
+.dance-rec:active { background: rgba(255, 227, 194, 0.3); border-radius: 8px; }
+.dr-head { display: flex; gap: 8px; align-items: flex-start; }
+.dr-head .dr-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: none; margin-top: 6px; }
 .dance-rec:first-child .dr-dot { background: var(--orange); }
-.dr-main { flex: 1; min-width: 0; font-size: 13px; line-height: 1.55; }
-.dr-main b { font-weight: 500; }
-.dr-sub { color: var(--ink-soft); font-size: 12px; }
+.dr-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+.dr-tags { padding-left: 16px; font-size: 12px; color: var(--ink-soft); }
+.dr-detail {
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dr-detail.expanded { white-space: normal; overflow: visible; text-overflow: unset; }
 
 /* 舞蹈历视图 */
 .view-head { padding-top: 6px; }
@@ -771,26 +804,27 @@ body {
 }
 
 /* ---------- 想吃 ---------- */
-.want-list { display: flex; flex-direction: column; }
+.want-list { display: flex; flex-direction: column; gap: 10px; }
 .want-item {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
   gap: 10px;
-  padding: 13px 2px;
-  border-bottom: 1.5px dashed var(--line);
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--card-paper);
+  border: 1px dashed var(--line);
   cursor: pointer;
-  border-radius: 8px;
   transition: background 0.15s ease;
 }
 .want-item:active { background: rgba(255, 227, 194, 0.4); }
-.want-item:last-child { border-bottom: none; }
-.want-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); flex: none; position: relative; top: -1px; }
+.want-top { display: flex; align-items: flex-start; gap: 10px; }
+.want-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); flex: none; margin-top: 6px; }
 .want-dot.green { background: var(--green); }
 .want-dot.yellow { background: var(--yellow); }
 .want-main { flex: 1; min-width: 0; }
-.want-name { font-size: 15.5px; font-weight: 500; }
+.want-name { font-size: 15.5px; font-weight: 600; }
 .want-sub { font-size: 12px; color: var(--ink-soft); margin-top: 2px; }
-.row-actions { display: flex; flex: none; align-items: center; align-self: center; }
+.row-actions { display: flex; flex: none; align-items: center; align-self: flex-end; gap: 6px; }
 .row-icon-btn {
   display: grid;
   place-items: center;
@@ -798,9 +832,9 @@ body {
   width: 44px;
   height: 44px;
   padding: 0;
-  border: 0;
+  border: 1px solid #ecdcc0;
   border-radius: 12px;
-  background: transparent;
+  background: #fdf3e4;
   color: #7e6b58;
   cursor: pointer;
 }
@@ -813,17 +847,25 @@ body {
   gap: 2px;
   color: #a6372d;
   background: #fbe5dc;
+  border-color: #f0c3b4;
 }
 .delete-confirm { font-size: 10px; line-height: 1; }
 .wish-eat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-height: 44px;
-  padding-inline: 5px;
-  color: #9b4e25;
-  font-size: 12px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: #4f6b3f;
+  font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
+  border: 1px solid #d5e2c6;
 }
+.wish-eat:active { background: #cfdcc0; }
 .want-empty { font-size: 13px; color: var(--ink-soft); padding: 14px 2px; }
 .want-add {
   width: 100%;
@@ -1460,7 +1502,7 @@ body {
 .shop-item:last-child .shop-row { border-bottom: none; }
 .shop-row img { width: 40px; height: 40px; object-fit: contain; flex: none; }
 .shop-main { flex: 1; min-width: 0; }
-.shop-name { font-size: 15px; font-weight: 500; }
+.shop-name { font-size: 15px; font-weight: 600; }
 .shop-cat { font-size: 11.5px; color: var(--ink-soft); margin-top: 1px; }
 .shop-right { text-align: right; flex: none; }
 .shop-stars { font-size: 12px; color: var(--orange); letter-spacing: 1px; white-space: nowrap; }
@@ -1593,7 +1635,7 @@ body {
 .tl-ic { width: 38px; height: 38px; object-fit: contain; flex: none; }
 .tl-mood-img { width: 46px; height: 46px; object-fit: contain; flex: none; }
 .tl-main { flex: 1; min-width: 0; }
-.tl-name { font-size: 15px; font-weight: 500; display: flex; align-items: center; flex-wrap: wrap; }
+.tl-name { font-size: 15px; font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; }
 .tl-sub { font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.55; }
 .tl-stars { font-size: 12px; color: var(--orange); letter-spacing: 1px; white-space: nowrap; flex: none; }
 .tl-stars .off { color: #d9c9a8; }

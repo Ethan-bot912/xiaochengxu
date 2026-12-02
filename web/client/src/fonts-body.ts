@@ -50,7 +50,7 @@ const faces = [
 export function installBodyFont(): void {
   const style = document.createElement("style");
   style.textContent = faces.map(([url, range]) =>
-    `@font-face { font-family: "Xiaochengxu Round"; font-style: normal; font-weight: 400 500; font-display: swap; src: url(${url}) format("woff2"); unicode-range: ${range}; }`
+    `@font-face { font-family: "Xiaochengxu Round"; font-style: normal; font-weight: 400 700; font-display: swap; src: url(${url}) format("woff2"); unicode-range: ${range}; }`
   ).join("\n");
   document.head.appendChild(style);
 }
