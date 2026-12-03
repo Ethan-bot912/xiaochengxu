@@ -26,9 +26,8 @@ function formatBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
-// NOTE: 重签/证书到期提醒涉及的「必须 Xcode 覆盖安装、不可先卸载」是业务上的强约束，
-// 这里只在文案里提示，具体阻断逻辑（比如判断当前是否通过 TestFlight/企业签等）
-// 未见原生端实现，等桥接对接后再核对。
+const renewalHint = "双击桌面「晓橙序安装」里的「晓程序更新.command」或用 Xcode 覆盖安装";
+
 function SignCountdown({ status }: { status: SafetyStatus }) {
   const expired = status.signDaysLeft <= 0;
   const urgent = status.signDaysLeft <= 2;
@@ -41,14 +40,14 @@ function SignCountdown({ status }: { status: SafetyStatus }) {
       </p>
       {expired ? (
         <p className="safety-warn safety-warn-critical" role="alert">
-          已到或超过 7 天，随时可能打不开，请立刻用 Xcode 覆盖安装，<strong>千万别卸载</strong>。
+          签名已到期，请{renewalHint}。<strong>千万别卸载 App。</strong>
         </p>
       ) : urgent ? (
         <p className="safety-warn" role="alert">
-          快到期啦，到期前记得用 Xcode 直接覆盖安装一遍，<strong>千万别先卸载</strong>，不然本地数据会丢。
+          快到期啦，记得{renewalHint}。<strong>千万别卸载 App。</strong>
         </p>
       ) : mildReminder ? (
-        <p className="safety-hint-dim">重签请用 Xcode 覆盖安装，切勿先卸载</p>
+        <p className="safety-hint-dim">{renewalHint}，记得保留旧 App。</p>
       ) : null}
     </section>
   );
@@ -75,7 +74,7 @@ function SignGuide({
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
       >
-        <h3 className="hand">为什么每 7 天要重签 &amp; 操作教程</h3>
+        <h3 className="hand">为什么每 7 天会到期，怎么续期</h3>
         <span aria-hidden="true" className={`safety-guide-chevron ${expanded ? "open" : ""}`}>
           ⌄
         </span>
@@ -83,33 +82,36 @@ function SignGuide({
       {expanded ? (
         <div className="safety-guide-body">
           <div className="safety-guide-item">
-            <h4>① 为什么要重签</h4>
+            <h4>① 为什么要续期</h4>
             <p>
-              苹果给个人免费签名只有 7 天有效期，果小橙的数据全部存在手机本地，没有云端同步。重签不会动你的数据，只是给「打开 App
-              的钥匙」续期而已。
+              个人免费 Apple ID 签名有效期是 7 天，到期后 App 可能打不开。果小橙的数据都存在手机本地，覆盖安装只给打开
+              App 的那把「钥匙」续期，记录和照片都还在。
             </p>
           </div>
           <div className="safety-guide-item">
-            <h4>② 超时没重签会怎样</h4>
-            <p>
-              到期后图标可能点不开，或者提示「无法验证」「不再可用」。别慌，只要没卸载，数据都还好好地在手机里，用 Xcode
-              覆盖安装回去就能恢复正常打开。
-            </p>
+            <h4>② 到期了怎么自己续期</h4>
+            <ol className="safety-guide-steps" role="list">
+              <li><strong>第 1 步</strong> 用数据线把 iPhone 连到你的 Mac，解锁手机，点「信任这台电脑」。</li>
+              <li>
+                <strong>第 2 步 · 方式一（最省事）</strong> 打开「桌面 / 晓橙序安装」，双击
+                <strong>晓程序更新.command</strong>，按提示回车，等装完就可以了。
+              </li>
+              <li>
+                <strong>第 3 步 · 方式二（直接用 Xcode 点）</strong> 打开「桌面 / 晓橙序安装」里的
+                <strong>Xiaochengxu.xcodeproj</strong>。
+              </li>
+              <li>
+                <strong>第 4 步</strong> 点开 Xcode 顶部中间的设备栏，选连着线的 <strong>iPhone 真机</strong>，别选带 Simulator 的名字。
+              </li>
+              <li>
+                <strong>第 5 步</strong> 点左上角的 <strong>▶</strong> 或按 <kbd>⌘+R</kbd>。等进度走完，从手机桌面打开原来的图标。
+              </li>
+            </ol>
           </div>
           <div className="safety-guide-item safety-guide-danger">
-            <h4>③ 绝对不能做的事</h4>
-            <p>❌ 千万别卸载 / 删除这个 App —— 会把本地的 SQLite 数据和所有照片永久清空，没法找回。</p>
-            <p>❌ 千万别换 Apple ID 或者改 Bundle ID 重新安装 —— 一样会变成一个新 App，读不到旧数据。</p>
-            <p>⚠️ 重签前建议先顺手点上面的「导出备份包(.zip)」，多一道保险。</p>
-          </div>
-          <div className="safety-guide-item">
-            <h4>④ Xcode 覆盖安装 4 步教程</h4>
-            <ol className="safety-guide-steps">
-              <li>用原来的 Xcode 项目，手机用数据线连上电脑，在 Xcode 顶部选中你的设备。</li>
-              <li>点左上角的运行 ▶ 按钮（或 Product → Run），等它编译。</li>
-              <li>Xcode 会直接把新签名的 App 覆盖装到手机上，等进度条走完。</li>
-              <li>装完直接点桌面图标打开，之前的记录、照片都原样还在。</li>
-            </ol>
+            <h4>③ 千万不能做的事</h4>
+            <p>❌ 续期时千万别卸载旧 App，卸载会清空手机上的记录和照片。</p>
+            <p>❌ 平时继续用同一个 Apple ID 和包名，换了就读不到旧数据。</p>
           </div>
         </div>
       ) : null}
@@ -128,34 +130,79 @@ function UpdateGuide() {
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
       >
-        <h3 className="hand">收到新安装包怎么更新（手机发包 / 升级不丢数据）</h3>
+        <h3 className="hand">收到新更新包怎么升级</h3>
         <span aria-hidden="true" className={`safety-guide-chevron ${expanded ? "open" : ""}`}>
           ⌄
         </span>
       </button>
       {expanded ? (
         <div className="safety-guide-body">
-          <div className="safety-guide-item safety-guide-danger">
-            <h4>① 更新原则</h4>
-            <p>
-              不管是手机收到新安装包（.ipa），还是连电脑更新，都要用<strong>原来的 Apple ID 和 Bundle ID（安装包标识）</strong>，
-              保持原来的签名团队，直接覆盖安装。<strong>千万别先卸载桌面上的旧 App</strong>，这样才能保留本地记录和照片。
-            </p>
+          <div className="safety-guide-item">
+            <h4>① 升级第 1 步 · 先备份</h4>
+            <p>点本页下面的<strong>「导出备份包(.zip)」</strong>，存到微信或网盘，多一道保险。</p>
           </div>
           <div className="safety-guide-item">
-            <h4>② 先备份一份</h4>
-            <p>升级前先点安全中心里的「导出备份包(.zip)」，把备份包存到网盘或微信，多一层保险。</p>
-          </div>
-          <div className="safety-guide-item">
-            <h4>③ 手机上收到 .ipa 后怎么装</h4>
-            <ol className="safety-guide-steps">
-              <li>在 AltStore、SideStore 或原来的开发者签名工具里导入新 .ipa，直接覆盖安装。</li>
-              <li>也可以把手机连到电脑，在原来的 Xcode 项目中选中这台手机，按 <kbd>⌘+R</kbd> 直接覆盖运行。</li>
-              <li>装完直接点桌面上原来的果小橙图标打开。</li>
+            <h4>② 收到压缩包后</h4>
+            <ol className="safety-guide-steps" role="list">
+              <li>
+                <strong>第 1 步 · 千万别删除手机桌面上的旧 App。</strong>
+                只有第一次从别人的签名换成你自己的 Apple ID 时，才先备份、确认备份包已保存，再卸载旧版。以后都直接覆盖安装。
+              </li>
+              <li>
+                <strong>第 2 步</strong> 解压微信收到的新版压缩包，在解压出来的文件夹里双击
+                <strong>晓程序更新.command</strong>。首次被 macOS 拦截时，右键点「打开」。仍打不开就到「系统设置 → 隐私与安全性」点「仍要打开」。
+              </li>
+              <li>
+                <strong>第 3 步</strong> 用数据线把 iPhone 连到 Mac，解锁并点「信任」，按终端提示回车。脚本会更新「桌面 / 晓橙序安装」里的代码，
+                <strong>完整保留原来的签名和包名</strong>，并尝试编译装到手机上。
+              </li>
+              <li>
+                <strong>第 4 步</strong> 如果终端打开了 Xcode，或你想手动装，请在顶部中间选中 <strong>iPhone 真机</strong>。
+                <br />
+                第一次用自己的签名安装时，先点左侧蓝色 <strong>Xiaochengxu</strong> → TARGETS → Xiaochengxu →
+                Signing &amp; Capabilities。开启自动签名，在 Team 选自己的 Apple ID，再把 Bundle Identifier 改成唯一的包名
+                （例如 com.你的拼音.xiaochengxu，这里的拼音要用英文字母），记好以后别改。
+              </li>
+              <li>
+                <strong>第 5 步</strong> 手动安装时按 <kbd>⌘+R</kbd> 或点左上角 <strong>▶</strong>。装好后直接点手机桌面上的图标。
+                第一次换了签名的话，打开安全中心点<strong>「从备份还原」</strong>，选刚导出的 .zip。
+              </li>
             </ol>
           </div>
         </div>
       ) : null}
+    </section>
+  );
+}
+
+const codexHelpPrompt = "帮我检查桌面上的「晓橙序安装」，配合「晓程序更新.command」或 Xcode 把果小橙更新/重签到我插着数据线的 iPhone 上（千万别卸载手机里原来的 App），遇到签名或信任弹窗也一步步告诉我怎么点。";
+
+function CodexHelp({ showToast }: { showToast: (m: string) => void }) {
+  const [manualCopy, setManualCopy] = useState(false);
+
+  async function copyPrompt() {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(codexHelpPrompt);
+        setManualCopy(false);
+        showToast("已复制好，去粘贴给 Codex 就行啦");
+        return;
+      }
+    } catch {
+      // App 内的网页也可能没有写入剪贴板的权限。
+    }
+    setManualCopy(true);
+  }
+
+  return (
+    <section className="safety-block safety-guide-item" aria-label="操作遇到问题">
+      <h3 className="hand">卡住了可以找 Codex</h3>
+      <p>遇到 Xcode 报错、找不到真机，或不知道脚本怎么点，打开 Mac 上的 Codex，把下面这段话发给它帮你看看。</p>
+      <p className="safety-codex-prompt">{codexHelpPrompt}</p>
+      <button type="button" className="safety-action-btn safety-codex-copy" onClick={copyPrompt}>
+        复制给 Codex 帮忙
+      </button>
+      {manualCopy ? <p role="status">长按上面那段话，就能手动选中并复制。</p> : null}
     </section>
   );
 }
@@ -322,7 +369,7 @@ export function SignExpiryModal({
         </div>
         <h2 className="hand">{expired ? "签名已到期" : `签名还剩 ${Math.max(0, status.signDaysLeft)} 天`}</h2>
         <p className="sign-expiry-text">
-          {expired ? "随时可能打不开了，请尽快用 Xcode 覆盖安装一遍。" : "快到期啦，到期前记得用 Xcode 覆盖安装一遍。"}
+          {expired ? "请尽快" : "到期前记得"}{renewalHint}。
         </p>
         <p className="sign-expiry-danger">
           <strong>千万别卸载 App</strong>，卸载会把本地照片和记录永久清空。
@@ -396,6 +443,7 @@ export function SafetySheet({
             <SignCountdown status={status} />
             <SignGuide status={status} initialExpandGuide={initialExpandGuide} />
             <UpdateGuide />
+            <CodexHelp showToast={showToast} />
             <BackupBlock status={status} showToast={showToast} onRestored={onRestored} />
             <ReminderSwitches status={status} showToast={showToast} />
           </>

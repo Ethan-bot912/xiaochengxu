@@ -1,16 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiRequest, type ApiResponse } from "./api";
-import { nextCatLine, type CatId } from "./cat-lines";
 import { canAutoCloseCard, needsRedrawConfirmation } from "./card-draft";
 import { PlaceLookupSheet, type MapPlace } from "./PlaceLookupSheet";
 import { FormSheet, LocationFields, useFormPlace } from "./LocationFields";
 import { useLayerFocus } from "./useLayerFocus";
 import { ZoomableMap } from "./ZoomableMap";
 import { LitRouteCard } from "./LitRouteCard";
+import { SwipeRow } from "./SwipeRow";
 import { normalizeCity as normCity } from "./places";
 import { playNativeHaptic, type HapticStyle, getSafetyStatus, type SafetyStatus } from "./rpc";
 import { SafetySheet, SignExpiryModal } from "./SafetySheet";
+import { HapticContext } from "./haptic";
+import { CatSticker } from "./CatSticker";
 import {
   SearchSheet,
   DanceDetailSheet,
@@ -31,8 +33,10 @@ import {
   CITY_PROV,
   DANCE_DURATIONS,
   DANCE_STYLES,
+  danceStyleImg,
   DOODLES,
   DOW_NAMES,
+  filterFoodCats,
   GD_CITY_ORDER,
   MOOD_FACES,
   MOOD_EMOTICONS,
@@ -60,7 +64,6 @@ import mapChina from "./assets/map-china.webp";
 import pinLit from "./assets/pin-lit.webp";
 import cardBack from "./assets/card-back.webp";
 import tlHero from "./assets/tl-hero.webp";
-import tlDance from "./assets/tl-dance.webp";
 import tlEmpty from "./assets/tl-empty.webp";
 import tlEnv from "./assets/tl-env.webp";
 import musicNote from "./assets/music-note.webp";
@@ -88,7 +91,6 @@ type Dance = State["dances"][number];
 type Mood = State["moods"][number];
 type MapRequest = ApiRequest<typeof api, "openExternalMap">;
 const MapPlaceContext = createContext<((place: MapPlace) => void) | null>(null);
-const HapticContext = createContext<(style: HapticStyle) => void>(() => {});
 const HAPTIC_PREF = "xcx.haptics";
 
 function loadHapticPreference() {
@@ -212,29 +214,6 @@ function MapPin({ query, city, address }: MapPlace) {
   );
 }
 
-function CatSticker({ cat, img, label, className = "" }: { cat: CatId; img: string; label: string; className?: string }) {
-  const haptic = useContext(HapticContext);
-  const [pats, setPats] = useState(0);
-  const [line, setLine] = useState("");
-  useEffect(() => {
-    if (!line) return;
-    const timer = window.setTimeout(() => setLine(""), 2200);
-    return () => window.clearTimeout(timer);
-  }, [line]);
-  return (
-    <button type="button" className={`cat-sticker ${className}`} data-cat={cat} aria-label={label}
-      onClick={() => {
-        haptic("light");
-        setPats((n) => n + 1);
-        setLine(nextCatLine(cat));
-      }}
-    >
-      <span className="cat-idle"><img className={pats ? "pet" : undefined} key={pats} src={img} alt="" /></span>
-      {line ? <span className="cat-bubble" aria-live="polite" key={`talk-${pats}`}>{line}</span> : null}
-    </button>
-  );
-}
-
 function SeedTag() {
   return <span className="seed-tag">示例</span>;
 }
@@ -252,40 +231,6 @@ function Stars({ n }: { n: number }) {
         ),
       )}
     </>
-  );
-}
-
-/** 点一次进入确认态，再点才删除。 */
-function DeleteAct({
-  label,
-  onDelete,
-}: {
-  label: string;
-  onDelete: () => void;
-}) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = window.setTimeout(() => setArmed(false), 2600);
-    return () => window.clearTimeout(t);
-  }, [armed]);
-  return (
-    <button
-      type="button"
-      aria-label={armed ? `确认${label}` : label}
-      className={`row-icon-btn delete-act${armed ? " armed" : ""}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (armed) onDelete();
-        else setArmed(true);
-      }}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4.5 7h15m-10-2V4h5v1m3.5 2-1 13H7L6 7" />
-        {armed ? <path d="m9 13 2 2 4-4" /> : <path d="M10 10v6m4-6v6" />}
-      </svg>
-      {armed ? <span className="delete-confirm" aria-hidden="true">删?</span> : null}
-    </button>
   );
 }
 
@@ -1096,6 +1041,8 @@ function HomeView({
   const haptic = useContext(HapticContext);
   const queryClient = useQueryClient();
   const now = new Date();
+  const [wishExpanded, setWishExpanded] = useState(false);
+  const visibleWishlist = wishExpanded ? data.wishlist : data.wishlist.slice(0, 3);
   const todayMood = data.moods.find((m) => m.date === todayIso());
   const todayMoodFace = todayMood ? MOOD_FACES.find((f) => f.word === todayMood.word) : undefined;
   // 修复已知问题#2：首页「现在的心情」只作用于抽卡，与「心情」记录
@@ -1372,7 +1319,7 @@ function HomeView({
             className="quick-btn main"
             aria-label="记一笔：吃一顿"
             onClick={() =>
-              openSheet({ kind: "shop", title: "吃一顿", hint: "写下店名和城市，点一点星星，就齐啦。" })
+              openSheet({ kind: "shop", title: "吃一顿", hint: "写下店名和城市，再选个品类。" })
             }
           >
             <img className="blend" src={quickFood} alt="" />
@@ -1593,60 +1540,69 @@ function HomeView({
           {data.wishlist.length === 0 ? (
             <p className="want-empty">清单空啦，点下面「＋ 想吃一家」记一家惦记的店。</p>
           ) : (
-            data.wishlist.map((w, idx) => (
-              <div
+            visibleWishlist.map((w, idx) => (
+              <SwipeRow
                 key={w.id}
-                className="want-item"
-                onClick={() => showToast(`${w.name} · ${w.city}`)}
+                className="want-swipe-row"
+                deleteLabel={`删除想吃的${w.name}`}
+                onDelete={() => deleteWishMutation.mutate(w.id)}
               >
-                <div className="want-top">
-                  <span className={`want-dot${idx % 3 === 1 ? " yellow" : idx % 3 === 2 ? " green" : ""}`} />
-                  <div className="want-main">
-                    <div className="want-name">
-                      {w.name}
-                      {w.isSeed ? <SeedTag /> : null}
-                    </div>
-                    <div className="want-sub">
-                      {w.city}
-                      {w.address ? ` · ${w.address}` : ""}
-                      {w.note ? ` · ${w.note}` : ""}
+                <div className="want-item" onClick={() => showToast(`${w.name} · ${w.city}`)}>
+                  <div className="want-top">
+                    <span className={`want-dot${idx % 3 === 1 ? " yellow" : idx % 3 === 2 ? " green" : ""}`} />
+                    <div className="want-main">
+                      <div className="want-name">
+                        {w.name}
+                        {w.isSeed ? <SeedTag /> : null}
+                      </div>
+                      <div className="want-sub">
+                        {w.city}
+                        {w.address ? ` · ${w.address}` : ""}
+                        {w.note ? ` · ${w.note}` : ""}
+                      </div>
                     </div>
                   </div>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="wish-eat"
+                      aria-label={`把${w.name}记成吃过了`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openSheet({
+                          kind: "shop",
+                          title: "吃过了 · 记下来",
+                          hint: "店名和城市给你填好啦，选个品类就能记下来。",
+                          wish: w,
+                          name: w.name,
+                          city: w.city,
+                          note: w.note,
+                        });
+                      }}
+                    >
+                      <span aria-hidden="true">✓</span> 吃过了
+                    </button>
+                    <MapPin query={w.name} city={w.city} address={w.address} />
+                    <EditAct
+                      label={`编辑想吃的${w.name}`}
+                      onEdit={() => openSheet({ kind: "wish", editWish: w })}
+                    />
+                  </div>
                 </div>
-                <div className="row-actions">
-                  <button
-                    type="button"
-                    className="wish-eat"
-                    aria-label={`把${w.name}记成吃过了`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openSheet({
-                        kind: "shop",
-                        title: "吃过了 · 记下来",
-                        hint: "店名和城市给你填好啦，补上星星就齐。",
-                        wish: w,
-                        name: w.name,
-                        city: w.city,
-                        note: w.note,
-                      });
-                    }}
-                  >
-                    <span aria-hidden="true">✓</span> 吃过了
-                  </button>
-                  <MapPin query={w.name} city={w.city} address={w.address} />
-                  <EditAct
-                    label={`编辑想吃的${w.name}`}
-                    onEdit={() => openSheet({ kind: "wish", editWish: w })}
-                  />
-                  <DeleteAct
-                    label={`删除想吃的${w.name}`}
-                    onDelete={() => deleteWishMutation.mutate(w.id)}
-                  />
-                </div>
-              </div>
+              </SwipeRow>
             ))
           )}
         </div>
+        {data.wishlist.length > 3 ? (
+          <button
+            type="button"
+            className="fold-more-btn"
+            aria-expanded={wishExpanded}
+            onClick={() => setWishExpanded((v) => !v)}
+          >
+            {wishExpanded ? "收起想吃清单 ▴" : `展开更多（还有 ${data.wishlist.length - 3} 家）▾`}
+          </button>
+        ) : null}
         <button type="button" className="want-add" onClick={() => openSheet({ kind: "wish" })}>
           ＋ 想吃一家
         </button>
@@ -1692,6 +1648,7 @@ function MapView({
   const [filterKeyword, setFilterKeyword] = useState("");
   const [filterType, setFilterType] = useState<"全部" | "已吃" | "想吃">("全部");
   const [filterStar, setFilterStar] = useState<"全部" | "4★+" | "5★">("全部");
+  const [expandedShopCities, setExpandedShopCities] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     return () => {
@@ -1823,37 +1780,43 @@ function MapView({
   };
 
   const renderShopItem = (s: Shop) => (
-    <div key={s.id} className="shop-item">
-      <div className="shop-summary">
+    <SwipeRow
+      key={s.id}
+      className="shop-item"
+      deleteLabel={`删除${s.name}`}
+      onDelete={() => deleteShopMutation.mutate(s.id)}
+    >
+      <div className="shop-summary shop-summary-stacked">
         <button
           type="button"
-          className="shop-row"
+          className="shop-row shop-row-card"
           aria-label={`${s.name}，点开看小细节`}
           aria-expanded={openShopId === s.id}
           onClick={() => setOpenShopId(openShopId === s.id ? null : s.id)}
         >
-          <img src={CAT_MAP.get(s.cat)?.img ?? CAT_MAP.get("other")!.img} alt="" />
-          <span className="shop-main">
+          <span className="shop-card-top">
+            <img src={CAT_MAP.get(s.cat)?.img ?? CAT_MAP.get("other")!.img} alt="" />
             <span className="shop-name">
               {s.name}
               {s.isSeed ? <SeedTag /> : null}
             </span>
-            <span className="shop-cat" style={{ display: "block" }}>
-              {CAT_MAP.get(s.cat)?.name ?? "其他"} · {s.city}
-            </span>
           </span>
-          <span className="shop-right">
+          <span className="shop-meta-inline">
             <span className="shop-stars" aria-label={`${s.stars} 星`}>
               <Stars n={s.stars} />
             </span>
-            <span className="shop-date" style={{ display: "block" }}>
-              {fmtMD(s.date)}
-            </span>
+            {" · "}
+            {CAT_MAP.get(s.cat)?.name ?? "其他"}
+            {" · "}
+            {s.city}
+            {" · "}
+            <span className="shop-meta-date">{fmtMD(s.date)}</span>
           </span>
         </button>
-        <div className="row-actions">
-          <MapPin query={s.name} city={s.city} address={s.address} />
-          <DeleteAct label={`删除${s.name}`} onDelete={() => deleteShopMutation.mutate(s.id)} />
+        <div className="shop-card-foot">
+          <div className="row-actions">
+            <MapPin query={s.name} city={s.city} address={s.address} />
+          </div>
         </div>
       </div>
       {openShopId === s.id ? (
@@ -1904,58 +1867,66 @@ function MapView({
           </div>
         </div>
       ) : null}
-    </div>
+    </SwipeRow>
   );
 
   const renderWishItem = (w: Wish) => (
-    <div key={`w-${w.id}`} className="shop-item wish-shop">
-      <div className="shop-row" style={{ cursor: "default" }}>
-        <img className="wish-pin-ic" src={wishPin} alt="" />
-        <div className="shop-main">
+    <SwipeRow
+      key={`w-${w.id}`}
+      className="shop-item wish-shop"
+      deleteLabel={`删除想吃的${w.name}`}
+      onDelete={() => deleteWishMutation.mutate(w.id)}
+    >
+      <div className="shop-row-body">
+        <div className="shop-card-top">
+          <img className="wish-pin-ic" src={wishPin} alt="" />
           <div className="shop-name">
             {w.name}
             <span className="wish-tag">想吃</span>
             {w.isSeed ? <SeedTag /> : null}
           </div>
-          <div className="shop-cat">
+        </div>
+        <div className="shop-card-bottom">
+          <div className="shop-cat wish-meta">
             还没吃 · {w.city}
             {w.address ? ` · ${w.address}` : ""}
             {w.note ? ` · ${w.note}` : ""}
           </div>
-        </div>
-        <div className="row-actions">
-          <button
-            type="button"
-            className="wish-eat"
-            aria-label={`把${w.name}记成吃过了`}
-            onClick={() =>
-              openSheet({
-                kind: "shop",
-                title: "吃过了 · 记下来",
-                hint: "店名和城市给你填好啦，补上星星就齐。",
-                wish: w,
-                name: w.name,
-                city: w.city,
-                note: w.note,
-              })
-            }
-          >
-            吃过了
-          </button>
-          <MapPin query={w.name} city={w.city} address={w.address} />
-          <EditAct
-            label={`编辑想吃的${w.name}`}
-            onEdit={() => openSheet({ kind: "wish", editWish: w })}
-          />
-          <DeleteAct label={`删除想吃的${w.name}`} onDelete={() => deleteWishMutation.mutate(w.id)} />
+          <div className="row-actions">
+            <button
+              type="button"
+              className="wish-eat"
+              aria-label={`把${w.name}记成吃过了`}
+              onClick={() =>
+                openSheet({
+                  kind: "shop",
+                  title: "吃过了 · 记下来",
+                  hint: "店名和城市给你填好啦，选个品类就能记下来。",
+                  wish: w,
+                  name: w.name,
+                  city: w.city,
+                  note: w.note,
+                })
+              }
+            >
+              吃过了
+            </button>
+            <MapPin query={w.name} city={w.city} address={w.address} />
+            <EditAct
+              label={`编辑想吃的${w.name}`}
+              onEdit={() => openSheet({ kind: "wish", editWish: w })}
+            />
+          </div>
         </div>
       </div>
-    </div>
+    </SwipeRow>
   );
 
   const cityBlock = (city: string, withTitle: boolean) => {
     const wishes = cityBlockWishes(city);
     const shopList = shopsOfCity(city);
+    const isCityExpanded = expandedShopCities.has(city);
+    const visibleShops = !isFiltering && shopList.length > 5 && !isCityExpanded ? shopList.slice(0, 5) : shopList;
     return (
       <div key={city}>
         {withTitle ? (
@@ -1971,7 +1942,24 @@ function MapView({
             </span>
           </div>
         ) : null}
-        {shopList.map(renderShopItem)}
+        {visibleShops.map(renderShopItem)}
+        {!isFiltering && shopList.length > 5 ? (
+          <button
+            type="button"
+            className="fold-more-btn"
+            aria-expanded={isCityExpanded}
+            onClick={() =>
+              setExpandedShopCities((prev) => {
+                const next = new Set(prev);
+                if (next.has(city)) next.delete(city);
+                else next.add(city);
+                return next;
+              })
+            }
+          >
+            {isCityExpanded ? "收起 ▴" : `展开更多（还有 ${shopList.length - 5} 家）▾`}
+          </button>
+        ) : null}
         {wishes.map(renderWishItem)}
       </div>
     );
@@ -2086,7 +2074,7 @@ function MapView({
           type="button"
           className="add-shop-btn"
           onClick={() =>
-            openSheet({ kind: "shop", title: "记一家新店", hint: "写下店名和城市，点一点星星，就齐啦。",
+            openSheet({ kind: "shop", title: "记一家新店", hint: "写下店名和城市，再选个品类。",
               ...(shownCity !== "全部" && shownCity ? { city: shownCity, prov: selectedProv } : {}),
             })
           }
@@ -2191,7 +2179,7 @@ type TlEntry =
   | { kind: "card"; iso: string; card: Card }
   | { kind: "mood"; iso: string; mood: Mood };
 
-const TL_PREVIEW = 3;
+const TL_PREVIEW = 7;
 
 function TimelineView({
   data,
@@ -2225,7 +2213,7 @@ function TimelineView({
     );
   }, [data]);
 
-  const [tlExpanded, setTlExpanded] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [tlKeyword, setTlKeyword] = useState("");
   const [tlType, setTlType] = useState<"all" | "eat" | "dance" | "moodcard">("all");
   const tlQuery = tlKeyword.trim().toLowerCase();
@@ -2349,26 +2337,27 @@ function TimelineView({
     return parts.join(" · ");
   };
 
-  // 默认只露最近几个月，其余折叠在展开区里；折叠只影响露出的组数，
-  // 同一个月永远只在一个地方整组出现，不会被从中间切开。
-  // 搜索或类型筛选时全部展开展示，不把命中的老月份藏起来。
-  const previewGroups: typeof monthGroups = [];
-  const moreGroups: typeof monthGroups = [];
-  if (isFilteringTl) {
-    previewGroups.push(...monthGroups);
-  } else {
+  // 默认只露最近 TL_PREVIEW 条，其余折叠；折叠在单月超过上限时也按条数清爽切开，
+  // 展开或搜索/类型筛选时整月完整展示，不把命中的老月份藏起来。
+  const previewGroups = useMemo(() => {
+    if (moreOpen || isFilteringTl) return monthGroups;
+    const out: typeof monthGroups = [];
     let shown = 0;
     for (const g of monthGroups) {
-      if (shown < TL_PREVIEW) {
-        previewGroups.push(g);
+      if (shown >= TL_PREVIEW) break;
+      const remaining = TL_PREVIEW - shown;
+      if (g.list.length <= remaining) {
+        out.push(g);
         shown += g.list.length;
       } else {
-        moreGroups.push(g);
+        out.push({ ...g, list: g.list.slice(0, remaining) });
+        shown += remaining;
       }
     }
-  }
+    return out;
+  }, [monthGroups, moreOpen, isFilteringTl]);
   const shownCount = previewGroups.reduce((a, g) => a + g.list.length, 0);
-  const moreCount = filteredEntries.length - shownCount;
+  const moreCount = Math.max(0, filteredEntries.length - shownCount);
 
   const renderMonthGroup = (g: (typeof monthGroups)[number]) => (
     <div key={g.key} className="tl-month-block">
@@ -2418,35 +2407,41 @@ function TimelineView({
     if (e.kind === "mood") {
       const key = `mood-${e.iso}-${e.mood.id}`;
       return (
-        <div key={key} className="tl-card tl-card-row">
-          <button
-            type="button"
-            className="tl-card-main"
-            aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的心情记录，查看小卡片`}
-            aria-haspopup="dialog"
-            onClick={onClick}
-          >
-            <div className="tl-anchor">
-              <div className="d">{dt.getDate()}</div>
-              <div className="w">周{DOW_NAMES[dt.getDay()]}</div>
-            </div>
-            <div className="tl-body">
-              <img
-                className="tl-mood-img"
-                src={MOOD_FACES.find((f) => f.word === e.mood.word)?.img ?? orangeWhole}
-                alt=""
-              />
-              <div className="tl-main">
-                <div className="tl-name">心情 · {e.mood.word}</div>
-                {e.mood.note ? <div className="tl-sub">{e.mood.note}</div> : null}
+        <SwipeRow
+          key={key}
+          className="tl-swipe-row"
+          deleteLabel="删除这条心情记录"
+          onDelete={() => deleteMoodMutation.mutate(e.mood.id)}
+        >
+          <div className="tl-card tl-card-row">
+            <button
+              type="button"
+              className="tl-card-main"
+              aria-label={`${dt.getMonth() + 1} 月 ${dt.getDate()} 日的心情记录，查看小卡片`}
+              aria-haspopup="dialog"
+              onClick={onClick}
+            >
+              <div className="tl-anchor">
+                <div className="d">{dt.getDate()}</div>
+                <div className="w">周{DOW_NAMES[dt.getDay()]}</div>
               </div>
+              <div className="tl-body">
+                <img
+                  className="tl-mood-img"
+                  src={MOOD_FACES.find((f) => f.word === e.mood.word)?.img ?? orangeWhole}
+                  alt=""
+                />
+                <div className="tl-main">
+                  <div className="tl-name">心情 · {e.mood.word}</div>
+                  {e.mood.note ? <div className="tl-sub">{e.mood.note}</div> : null}
+                </div>
+              </div>
+            </button>
+            <div className="row-actions tl-card-actions">
+              <EditAct label="编辑这条心情记录" onEdit={() => openSheet({ kind: "mood", editMood: e.mood })} />
             </div>
-          </button>
-          <div className="row-actions tl-card-actions">
-            <EditAct label="编辑这条心情记录" onEdit={() => openSheet({ kind: "mood", editMood: e.mood })} />
-            <DeleteAct label="删除这条心情记录" onDelete={() => deleteMoodMutation.mutate(e.mood.id)} />
           </div>
-        </div>
+        </SwipeRow>
       );
     }
     return (
@@ -2481,7 +2476,7 @@ function TimelineView({
             </>
           ) : e.kind === "dance" ? (
             <>
-              <img className="tl-dance-img" src={tlDance} alt="" />
+              <img className="tl-dance-img" src={danceStyleImg(e.dance.style)} alt="" />
               <div className="tl-main">
                 <div className="tl-name">
                   {e.dance.studio || "跳舞"}
@@ -2635,21 +2630,15 @@ function TimelineView({
         ) : (
           <>
             {previewGroups.map(renderMonthGroup)}
-            {moreGroups.length ? (
-              <>
-                <button
-                  type="button"
-                  className={`tl-more-btn${tlExpanded ? " open" : ""}`}
-                  aria-expanded={tlExpanded}
-                  onClick={() => setTlExpanded((v) => !v)}
-                >
-                  {tlExpanded ? "收起更早的日子" : `展开更早的日子 · 还有 ${moreCount} 条`}
-                  <span className="chev">▾</span>
-                </button>
-                <div className={`tl-more${tlExpanded ? " open" : ""}`}>
-                  <div className="tl-more-inner">{moreGroups.map(renderMonthGroup)}</div>
-                </div>
-              </>
+            {filteredEntries.length > TL_PREVIEW && !isFilteringTl ? (
+              <button
+                type="button"
+                className={`tl-more-btn${moreOpen ? " open" : ""}`}
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((v) => !v)}
+              >
+                {moreOpen ? "收起更早记录 ▴" : `展开更早记录（还有 ${moreCount} 条）▾`}
+              </button>
             ) : null}
           </>
         )}
@@ -2675,6 +2664,7 @@ function DanceView({
   const haptic = useContext(HapticContext);
   const [filterKeyword, setFilterKeyword] = useState("");
   const [filterStyle, setFilterStyle] = useState("全部");
+  const [danceExpanded, setDanceExpanded] = useState(false);
   const queryClient = useQueryClient();
   const weeks = useMemo(() => buildWeeks(data.dances, 8), [data.dances]);
   const previewWeeks = weeks.slice(-4);
@@ -2791,7 +2781,7 @@ function DanceView({
                   type="button"
                   className="view-filter-pill"
                   aria-pressed={filterStyle === s}
-                  onClick={() => setFilterStyle(s)}
+                  onClick={() => { setFilterStyle(s); setDanceExpanded(false); }}
                 >
                   {s}
                 </button>
@@ -2807,18 +2797,30 @@ function DanceView({
               <p className="want-empty">还没有跳舞记录，跳完回来记一笔吧。</p>
             )
           ) : (
-            <div className="dance-records plain">
-              {filteredDances.map((d) => (
-                <DanceRecLine
-                  key={d.id}
-                  d={d}
-                  seedTag
-                  onEdit={() => openSheet({ kind: "dance", editDance: d })}
-                  onDelete={() => deleteDanceMutation.mutate(d.id)}
-                  onOpenDetail={onOpenDance}
-                />
-              ))}
-            </div>
+            <>
+              <div className="dance-records plain">
+                {(danceQuery || danceExpanded ? filteredDances : filteredDances.slice(0, 7)).map((d) => (
+                  <DanceRecLine
+                    key={d.id}
+                    d={d}
+                    seedTag
+                    onEdit={() => openSheet({ kind: "dance", editDance: d })}
+                    onDelete={() => deleteDanceMutation.mutate(d.id)}
+                    onOpenDetail={onOpenDance}
+                  />
+                ))}
+              </div>
+              {!danceQuery && filteredDances.length > 7 ? (
+                <button
+                  type="button"
+                  className="fold-more-btn"
+                  aria-expanded={danceExpanded}
+                  onClick={() => setDanceExpanded((v) => !v)}
+                >
+                  {danceExpanded ? "收起跳舞记录 ▴" : `展开更多（还有 ${filteredDances.length - 7} 条）▾`}
+                </button>
+              ) : null}
+            </>
           )}
         </div>
       </section>
@@ -2951,6 +2953,8 @@ function PhotoMultiPicker({
   );
 }
 
+const DEFAULT_FOOD_CATS = CATS.slice(0, 12);
+
 function ShopForm({
   data,
   title,
@@ -2991,9 +2995,14 @@ function ShopForm({
     province: initialPlace?.prov || initProv,
   });
   const { name, city, address, province } = place;
+  const initialCat = editShop?.cat ?? "";
   const [stars, setStars] = useState(editShop?.stars ?? 0);
   const [moreOpen, setMoreOpen] = useState(!!editShop);
-  const [cat, setCat] = useState(editShop?.cat ?? "milktea");
+  const [cat, setCat] = useState(initialCat);
+  const [catQuery, setCatQuery] = useState("");
+  const [allCatsOpen, setAllCatsOpen] = useState(
+    () => Boolean(initialCat && !DEFAULT_FOOD_CATS.some((c) => c.key === initialCat)),
+  );
   const [date, setDate] = useState(editShop?.date ?? todayIso());
   const [note, setNote] = useState(editShop?.note ?? initNote ?? "");
   const [dishes, setDishes] = useState<string[]>(() => editShop?.dishes ?? []);
@@ -3016,7 +3025,7 @@ function ShopForm({
     setDirty(
       placeDirty ||
         stars !== (editShop?.stars ?? 0) ||
-        cat !== (editShop?.cat ?? "milktea") ||
+        cat !== initialCat ||
         date !== (editShop?.date ?? todayIso()) ||
         note.trim() !== (editShop?.note ?? initNote ?? "").trim() ||
         Boolean(customProvName.trim()) ||
@@ -3063,6 +3072,14 @@ function ShopForm({
 
   const future = date > todayIso();
   const saving = addShopMutation.isPending || updateShopMutation.isPending;
+  const searchingCats = Boolean(catQuery.trim());
+  const visibleCats = searchingCats ? filterFoodCats(catQuery) : allCatsOpen ? CATS : DEFAULT_FOOD_CATS;
+
+  const pickCat = (key: string) => {
+    setCat(key);
+    setError(null);
+    if (!DEFAULT_FOOD_CATS.some((c) => c.key === key)) setAllCatsOpen(true);
+  };
 
   const saveWithProv = async (provKey: string) => {
     const uploaded = newPhotos.map((p) => ({ base64: p.b64, type: p.type }));
@@ -3105,6 +3122,10 @@ function ShopForm({
     }
     if (!normCity(city)) {
       setError(city.trim() ? "城市填地级市，区和街道可以写进地址" : "再写下城市呀");
+      return;
+    }
+    if (!cat) {
+      setError("选一个美食种类呀");
       return;
     }
     setError(null);
@@ -3151,32 +3172,71 @@ function ShopForm({
       <span className="f-label">星星</span>
       <StarRow value={stars} onChange={setStars} idPrefix="fStar" />
 
+      <span id="fCatLabel" className="f-label">品类 <span className="req-dot" aria-hidden="true">*</span><span className="f-label-sub">必选</span></span>
+      <input
+        id="fCatSearch"
+        type="search"
+        className="cat-search-input"
+        aria-label="搜品类"
+        placeholder="搜品类，如：烧腊、肠粉、烤肉、甜品…"
+        value={catQuery}
+        onChange={(e) => setCatQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault();
+        }}
+      />
+      {visibleCats.length > 0 ? (
+        <div className="cat-grid" role="group" aria-labelledby="fCatLabel">
+          {visibleCats.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              className={`cat-btn${cat === c.key ? " on" : ""}`}
+              aria-pressed={cat === c.key}
+              aria-label={`品类：${c.name}`}
+              onClick={() => pickCat(c.key)}
+            >
+              <img src={c.img} alt="" />
+              {c.name}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div>
+          <p className="cat-search-empty" role="status">没找到匹配的品类，试试换个词，或者选「其他」。</p>
+          <button
+            type="button"
+            className="f-chip"
+            onClick={() => {
+              setCatQuery("");
+              pickCat("other");
+            }}
+          >
+            选「其他」
+          </button>
+        </div>
+      )}
+      {!searchingCats ? (
+        <button
+          type="button"
+          className="fold-more-btn"
+          aria-expanded={allCatsOpen}
+          onClick={() => setAllCatsOpen((v) => !v)}
+        >
+          {allCatsOpen ? "收起更多品类 ▴" : `展开全部品类（共 ${CATS.length} 种）▾`}
+        </button>
+      ) : null}
+
       <button
         type="button"
         className={`more-toggle${moreOpen ? " open" : ""}`}
         aria-expanded={moreOpen}
         onClick={() => setMoreOpen((v) => !v)}
       >
-        更多：品类、菜品、照片 <span className="chev">▾</span>
+        更多：日期、备注、菜品、照片 <span className="chev">▾</span>
       </button>
       {moreOpen ? (
         <div>
-          <span className="f-label">品类</span>
-          <div className="cat-grid" role="group" aria-label="选品类">
-            {CATS.map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                className={`cat-btn${cat === c.key ? " on" : ""}`}
-                aria-pressed={cat === c.key}
-                aria-label={`品类：${c.name}`}
-                onClick={() => setCat(c.key)}
-              >
-                <img src={c.img} alt="" />
-                {c.name}
-              </button>
-            ))}
-          </div>
           <label className="f-label" htmlFor="fDate">
             日期
           </label>

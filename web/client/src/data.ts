@@ -1,7 +1,5 @@
-// Static reference data ported from the original space.html: province
-// pins on the hand-drawn China map, the 22 food categories, the daily
-// card pool, and the five mood faces. All artwork was extracted from the
-// original file and is bundled locally.
+// Static reference data and bundled artwork for map pins, food categories,
+// dance styles, daily cards, and mood faces.
 
 import catMilktea from "./assets/cat-milktea.webp";
 import catDessert from "./assets/cat-dessert.webp";
@@ -25,6 +23,35 @@ import catSoutheast from "./assets/cat-southeast.webp";
 import catDimsum from "./assets/cat-dimsum.webp";
 import catDrinks from "./assets/cat-drinks.webp";
 import catOther from "./assets/cat-other.webp";
+import catYakiniku from "./assets/cat-yakiniku.webp";
+import catSichuan from "./assets/cat-sichuan.webp";
+import catCantonese from "./assets/cat-cantonese.webp";
+import catSoupPot from "./assets/cat-soup-pot.webp";
+import catRiceNoodle from "./assets/cat-rice-noodle.webp";
+import catMalatang from "./assets/cat-malatang.webp";
+import catRamen from "./assets/cat-ramen.webp";
+import catGrilledFish from "./assets/cat-grilled-fish.webp";
+import catCrayfish from "./assets/cat-crayfish.webp";
+import catBuffet from "./assets/cat-buffet.webp";
+import catBrunch from "./assets/cat-brunch.webp";
+import catCake from "./assets/cat-cake.webp";
+import catPizza from "./assets/cat-pizza.webp";
+import catBurger from "./assets/cat-burger.webp";
+import catPorridge from "./assets/cat-porridge.webp";
+import catBraised from "./assets/cat-braised.webp";
+import catTeppan from "./assets/cat-teppan.webp";
+import catStreet from "./assets/cat-street.webp";
+import catRoast from "./assets/cat-roast.webp";
+import catChangfen from "./assets/cat-changfen.webp";
+import catClaypotRice from "./assets/cat-claypot-rice.webp";
+import catWonton from "./assets/cat-wonton.webp";
+import catNiuzha from "./assets/cat-niuzha.webp";
+import catBeefHotpot from "./assets/cat-beef-hotpot.webp";
+
+import danceChoreo from "./assets/dance-choreo.webp";
+import danceJazz from "./assets/dance-jazz.webp";
+import danceHiphop from "./assets/dance-hiphop.webp";
+import tlDance from "./assets/tl-dance.webp";
 
 import doodleLeaf from "./assets/doodle-leaf.webp";
 import doodleSlice from "./assets/doodle-slice.webp";
@@ -101,31 +128,72 @@ import mood2 from "./assets/mood-2.webp";
 import mood3 from "./assets/mood-3.webp";
 import mood4 from "./assets/mood-4.webp";
 
-export const CATS: { key: string; name: string; img: string }[] = [
-  { key: "milktea", name: "奶茶", img: catMilktea },
-  { key: "dessert", name: "甜品", img: catDessert },
-  { key: "sushi", name: "寿司", img: catSushi },
-  { key: "bbq", name: "烧烤", img: catBbq },
-  { key: "noodle", name: "面食", img: catNoodle },
-  { key: "hotpot", name: "火锅", img: catHotpot },
-  { key: "western", name: "西餐", img: catWestern },
-  { key: "fastfood", name: "快餐", img: catFastfood },
-  { key: "coffee", name: "咖啡", img: catCoffee },
-  { key: "bakery", name: "面包烘焙", img: catBakery },
-  { key: "icecream", name: "冰淇淋", img: catIcecream },
-  { key: "fried", name: "炸物小吃", img: catFried },
-  { key: "rice", name: "米饭", img: catRice },
-  { key: "dumplings", name: "饺子点心", img: catDumplings },
-  { key: "seafood", name: "海鲜", img: catSeafood },
-  { key: "fruit", name: "水果", img: catFruit },
-  { key: "salad", name: "沙拉轻食", img: catSalad },
-  { key: "korean", name: "韩餐", img: catKorean },
-  { key: "southeast", name: "东南亚", img: catSoutheast },
-  { key: "dimsum", name: "早茶", img: catDimsum },
-  { key: "drinks", name: "酒水", img: catDrinks },
-  { key: "other", name: "其他", img: catOther },
+export const CATS: { key: string; name: string; img: string; keywords?: readonly string[] }[] = [
+  { key: "milktea", name: "奶茶", img: catMilktea, keywords: ["茶饮", "果茶", "珍珠奶茶", "饮品"] },
+  { key: "cantonese", name: "粤菜糖水", img: catCantonese, keywords: ["广式", "广东", "甜品", "双皮奶", "杨枝甘露"] },
+  { key: "dimsum", name: "早茶", img: catDimsum, keywords: ["广式", "广东", "粤菜", "虾饺", "烧卖", "点心"] },
+  { key: "roast", name: "烧腊", img: catRoast, keywords: ["广式", "广东", "粤菜", "叉烧", "烧鹅", "烧鸭"] },
+  { key: "changfen", name: "肠粉", img: catChangfen, keywords: ["石磨肠粉", "广式", "广东", "粤菜", "早茶", "拉肠"] },
+  { key: "claypot_rice", name: "煲仔饭", img: catClaypotRice, keywords: ["腊味煲仔饭", "广式", "广东", "粤菜"] },
+  { key: "beef_hotpot", name: "牛肉火锅", img: catBeefHotpot, keywords: ["潮汕", "潮汕牛肉", "手打牛肉丸", "打边炉", "广东"] },
+  { key: "hotpot", name: "火锅", img: catHotpot, keywords: ["麻辣", "涮肉", "打边炉"] },
+  { key: "bbq", name: "烧烤", img: catBbq, keywords: ["烤肉", "烤串", "串串"] },
+  { key: "dessert", name: "甜品", img: catDessert, keywords: ["甜点", "布丁", "糖水"] },
+  { key: "noodle", name: "面食", img: catNoodle, keywords: ["面条", "拌面", "汤面"] },
+  { key: "other", name: "其他", img: catOther, keywords: ["其它"] },
+  { key: "wonton", name: "云吞面", img: catWonton, keywords: ["鲜虾云吞", "竹升面", "广式", "广东", "粤菜", "面食"] },
+  { key: "niuzha", name: "牛杂", img: catNiuzha, keywords: ["萝卜牛杂", "牛杂煲", "广式", "广东", "粤菜"] },
+  { key: "sushi", name: "寿司", img: catSushi, keywords: ["日料", "刺身", "生鱼片"] },
+  { key: "western", name: "西餐", img: catWestern, keywords: ["牛排", "意面"] },
+  { key: "fastfood", name: "快餐", img: catFastfood, keywords: ["简餐", "盒饭"] },
+  { key: "coffee", name: "咖啡", img: catCoffee, keywords: ["拿铁", "美式", "饮品"] },
+  { key: "yakiniku", name: "烤肉", img: catYakiniku, keywords: ["日式烤肉", "韩式烤肉", "烧烤"] },
+  { key: "sichuan", name: "川湘菜", img: catSichuan, keywords: ["川菜", "湘菜", "麻辣", "辣椒炒肉"] },
+  { key: "soup_pot", name: "煲仔炖汤", img: catSoupPot, keywords: ["煲汤", "老火靓汤", "广式", "广东", "粤菜"] },
+  { key: "rice_noodle", name: "粉/米线", img: catRiceNoodle, keywords: ["米粉", "螺蛳粉", "河粉"] },
+  { key: "malatang", name: "麻辣烫", img: catMalatang, keywords: ["麻辣拌", "串串"] },
+  { key: "ramen", name: "日式拉面", img: catRamen, keywords: ["日料", "面食", "豚骨"] },
+  { key: "grilled_fish", name: "烤鱼/蛙锅", img: catGrilledFish, keywords: ["牛蛙", "香辣烤鱼"] },
+  { key: "crayfish", name: "小龙虾", img: catCrayfish, keywords: ["麻辣小龙虾", "蒜蓉虾"] },
+  { key: "buffet", name: "自助放题", img: catBuffet, keywords: ["自助餐", "任食"] },
+  { key: "brunch", name: "Brunch", img: catBrunch, keywords: ["早午餐", "班尼迪克蛋"] },
+  { key: "cake", name: "蛋糕甜点", img: catCake, keywords: ["甜品", "生日蛋糕", "提拉米苏"] },
+  { key: "pizza", name: "披萨", img: catPizza, keywords: ["比萨", "西餐"] },
+  { key: "burger", name: "汉堡", img: catBurger, keywords: ["堡", "快餐"] },
+  { key: "porridge", name: "粥/砂锅", img: catPorridge, keywords: ["砂锅粥", "潮汕粥"] },
+  { key: "braised", name: "卤味凉菜", img: catBraised, keywords: ["卤水", "凉拌", "鸭脖"] },
+  { key: "teppan", name: "铁板烧", img: catTeppan, keywords: ["铁板", "日料"] },
+  { key: "street", name: "夜市小吃", img: catStreet, keywords: ["路边摊", "街头小吃"] },
+  { key: "bakery", name: "面包烘焙", img: catBakery, keywords: ["可颂", "吐司", "糕点", "甜品"] },
+  { key: "icecream", name: "冰淇淋", img: catIcecream, keywords: ["雪糕", "冰激凌", "甜品"] },
+  { key: "fried", name: "炸物小吃", img: catFried, keywords: ["炸鸡", "薯条", "炸串"] },
+  { key: "rice", name: "米饭", img: catRice, keywords: ["炒饭", "盖饭", "拌饭"] },
+  { key: "dumplings", name: "饺子点心", img: catDumplings, keywords: ["水饺", "锅贴", "包子"] },
+  { key: "seafood", name: "海鲜", img: catSeafood, keywords: ["生蚝", "海蟹", "海鱼"] },
+  { key: "fruit", name: "水果", img: catFruit, keywords: ["果切", "鲜果"] },
+  { key: "salad", name: "沙拉轻食", img: catSalad, keywords: ["色拉", "健身餐"] },
+  { key: "korean", name: "韩餐", img: catKorean, keywords: ["韩料", "泡菜", "石锅拌饭"] },
+  { key: "southeast", name: "东南亚", img: catSoutheast, keywords: ["泰餐", "越南菜", "冬阴功"] },
+  { key: "drinks", name: "酒水", img: catDrinks, keywords: ["酒吧", "鸡尾酒", "啤酒", "饮品"] },
 ];
 export const CAT_MAP = new Map(CATS.map((c) => [c.key, c]));
+
+export function filterFoodCats(query: string): typeof CATS {
+  const term = query.trim().toLowerCase();
+  if (!term) return CATS;
+  return CATS.filter(({ key, name, keywords = [] }) =>
+    [name, key, ...keywords].some((value) => value.toLowerCase().includes(term)),
+  );
+}
+
+export function danceStyleImg(style?: string): string {
+  switch ((style ?? "").trim().toLowerCase()) {
+    case "编舞": return danceChoreo;
+    case "jazz": return danceJazz;
+    case "hiphop": return danceHiphop;
+    default: return tlDance;
+  }
+}
 
 export const DOODLES = [doodleLeaf, doodleSlice, doodleCloud, doodleMoon];
 

@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CatSticker } from "./CatSticker";
+import { nextCardBg } from "./card-bgs";
+import { danceStyleImg } from "./data";
 import { useLayerFocus } from "./useLayerFocus";
 import catPeek from "./assets/cat-peek.webp";
 import girlCatOrange from "./assets/girl-cat-orange.webp";
-import orangeWhole from "./assets/orange-whole.webp";
 
 // ---------- PhotoLightbox ----------
 
@@ -291,7 +293,7 @@ export type TimelinePreviewEntry =
   | { kind: "card"; iso: string; name: string; faceImg?: string; moodWord: string; tags: string[]; }
   | { kind: "mood"; iso: string; word: string; faceImg?: string; note?: string; };
 
-const TIMELINE_PREVIEW_LABELS = { eat: "吃一顿", dance: "跳舞", card: "每日一卡", mood: "心情" };
+const TIMELINE_PREVIEW_LABELS = { eat: "吃一顿", dance: "练舞记", card: "每日一卡", mood: "心情晴雨" };
 
 export function TimelineCardModal({
   entry,
@@ -306,6 +308,7 @@ export function TimelineCardModal({
 }) {
   const closeButton = useRef<HTMLButtonElement>(null);
   const focus = useLayerFocus(covered, () => closeButton.current);
+  const cardBg = useMemo(() => (entry ? nextCardBg() : null), [entry]);
   const label = TIMELINE_PREVIEW_LABELS[entry.kind];
   const dateText = new Date(entry.iso).toLocaleDateString("zh-CN", {
     year: "numeric",
@@ -317,7 +320,9 @@ export function TimelineCardModal({
 
   let title: string;
   let art: string | undefined;
-  let facts: [string, string | undefined][];
+  let meta: (string | undefined)[] = [];
+  let address: string | undefined;
+  let note: string | undefined;
   let chips: string[] | undefined;
   let photos: string[] | undefined;
 
@@ -325,33 +330,32 @@ export function TimelineCardModal({
     case "eat":
       title = entry.title;
       art = entry.catImg;
-      facts = [["分类", entry.catName], ["城市", entry.city], ["地址", entry.address], ["备注", entry.note]];
+      meta = [entry.catName, entry.city];
+      address = entry.address;
+      note = entry.note;
       chips = entry.dishes;
       photos = entry.photoUrls;
       break;
     case "dance":
       title = entry.studio || "练舞记录";
-      art = orangeWhole;
-      facts = [
-        ["时长", `${entry.minutes} 分钟`], ["舞种", entry.style], ["时间段", entry.timeText],
-        ["城市", entry.city], ["地址", entry.address], ["备注", entry.note],
-      ];
-      photos = entry.photoUrls;
+      art = danceStyleImg(entry.style);
+      meta = [entry.style, entry.timeText, entry.city];
+      note = entry.note?.trim();
       break;
     case "card":
       title = entry.name;
       art = entry.faceImg;
-      facts = [["心情", entry.moodWord]];
+      meta = [entry.moodWord];
       chips = entry.tags;
       break;
     case "mood":
       title = entry.word;
       art = entry.faceImg;
-      facts = [["备注", entry.note]];
+      note = entry.note;
       break;
   }
 
-  const visibleFacts = facts.filter(([, value]) => value);
+  const visibleMeta = meta.filter(Boolean);
 
   return (
     <div
@@ -369,9 +373,18 @@ export function TimelineCardModal({
       }}
     >
       <div className="tl-preview-card">
+        <span className="tl-preview-tape" aria-hidden="true" />
+        {cardBg ? (
+          <img
+            className={`tl-preview-bg pos-${cardBg.placement}`}
+            src={cardBg.src}
+            alt=""
+            aria-hidden="true"
+          />
+        ) : null}
         <div className="tl-preview-head">
-          <time className="tl-preview-date" dateTime={entry.iso}>{dateText}</time>
-          <span className={`tl-preview-badge ${entry.kind}`}>{label}</span>
+          <time className="hand tl-preview-date" dateTime={entry.iso}>{dateText}</time>
+          <span className={`hand tl-preview-stamp ${entry.kind}`}>{label}</span>
           <button
             type="button"
             className="sheet-close tl-preview-close"
@@ -383,10 +396,14 @@ export function TimelineCardModal({
           </button>
         </div>
         <div className="tl-preview-body">
-          {art ? <img className="tl-preview-art" src={art} alt="" /> : null}
-          <h2 className="hand tl-preview-title">{title}</h2>
+          {art ? (
+            <div className={`tl-preview-medallion${entry.kind === "card" ? " is-card" : ""}`}>
+              <img className="tl-preview-art" src={art} alt="" />
+            </div>
+          ) : null}
+          <h2 className="tl-preview-title">{title}</h2>
           {entry.kind === "eat" ? (
-            <p className="tl-preview-stars">
+            <p className="tl-preview-emphasis">
               {entry.stars > 0 ? (
                 <>
                   <span className="sr-only">{entry.stars} 星</span>
@@ -395,15 +412,21 @@ export function TimelineCardModal({
               ) : "未评分"}
             </p>
           ) : null}
-          {visibleFacts.length > 0 ? (
-            <dl className="tl-preview-facts">
-              {visibleFacts.map(([name, value]) => (
-                <div className="tl-preview-row" key={name}>
-                  <dt>{name}</dt>
-                  <dd>{value}</dd>
-                </div>
+          {entry.kind === "dance" || visibleMeta.length > 0 ? (
+            <div className="tl-preview-meta">
+              {entry.kind === "dance" ? (
+                <span className="tl-preview-emphasis">{entry.minutes} 分钟</span>
+              ) : null}
+              {visibleMeta.map((value, i) => (
+                <span className="tl-preview-meta-chip" key={`${i}-${value}`}>{value}</span>
               ))}
-            </dl>
+            </div>
+          ) : null}
+          {address || note ? (
+            <div className="tl-preview-note">
+              {address ? <p><span aria-hidden="true">📍 </span><span className="sr-only">地址 </span>{address}</p> : null}
+              {note ? <p>{note}</p> : null}
+            </div>
           ) : null}
           {chips && chips.length > 0 ? (
             <div className="dish-chips" role="group" aria-label={entry.kind === "eat" ? "推荐菜" : "标签"}>
@@ -413,7 +436,7 @@ export function TimelineCardModal({
             </div>
           ) : null}
           {photos && photos.length > 0 ? (
-            <div className="photo-grid" role="group" aria-label="照片">
+            <div className="photo-grid tl-preview-photos" role="group" aria-label="照片">
               {photos.map((url, i, urls) => (
                 <button
                   key={`${i}-${url}`}
@@ -430,7 +453,7 @@ export function TimelineCardModal({
           ) : null}
         </div>
         <button type="button" className="sheet-done tl-preview-done" onClick={close}>
-          合上小卡片
+          合上这页
         </button>
       </div>
     </div>
@@ -496,6 +519,7 @@ const SEARCH_FILTERS: { key: SearchKind; label: string }[] = [
   { key: "dance", label: "跳舞" },
   { key: "moodcard", label: "心情·卡片" },
 ];
+const SEARCH_INITIAL_LIMIT = 12;
 
 function norm(s?: string) {
   return (s ?? "").toLowerCase();
@@ -594,6 +618,7 @@ export function SearchSheet({
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<SearchKind>("all");
+  const [expanded, setExpanded] = useState(false);
 
   const q = norm(query.trim());
 
@@ -611,6 +636,13 @@ export function SearchSheet({
     for (const item of cards) if (matchCard(item, q)) hits.push({ kind: "card", item });
     for (const item of moods) if (matchMood(item, q)) hits.push({ kind: "mood", item });
   }
+  const visibleHits = expanded ? hits : hits.slice(0, SEARCH_INITIAL_LIMIT);
+  const remainingHits = hits.length - visibleHits.length;
+
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    setExpanded(false);
+  };
 
   const pick = (hit: SearchHit) => {
     if (hit.kind === "shop") onPickShop(hit.item.id);
@@ -636,17 +668,16 @@ export function SearchSheet({
       }}
     >
       <div className="sheet-grabber" aria-hidden="true" />
+      <img className="search-sheet-art" src={girlCatOrange} alt="" aria-hidden="true" />
       <div className="sheet-form-body search-sheet-body">
-        <img className="search-sheet-art" src={girlCatOrange} alt="" aria-hidden="true" />
-        <div className="search-sheet-head" style={{ display: "flex", alignItems: "center" }}>
+        <div className="search-sheet-head">
           <h2 className="hand">搜索</h2>
-          <img className="search-sheet-cat" src={catPeek} alt="" width={36} />
+          <CatSticker cat="peek" img={catPeek} label="摸摸探头的小三花" className="search-cat" bubbleSide="right" />
           <button
             type="button"
             className="sheet-close search-close-inline"
             ref={closeButton}
             aria-label="关闭"
-            style={{ position: "static", marginInlineStart: "auto", minWidth: 44, minHeight: 44 }}
             onClick={close}
           >
             ×
@@ -659,7 +690,7 @@ export function SearchSheet({
             className="search-input"
             placeholder="搜店名、菜、地址、舞种、标签、心情…"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => updateQuery(e.target.value)}
             aria-label="搜索关键字"
           />
           {query ? (
@@ -669,7 +700,7 @@ export function SearchSheet({
               aria-label="清空"
               style={{ minWidth: 44, minHeight: 44 }}
               onClick={() => {
-                setQuery("");
+                updateQuery("");
                 inputRef.current?.focus();
               }}
             >
@@ -684,7 +715,11 @@ export function SearchSheet({
               type="button"
               className={`search-filter-pill${kind === f.key ? " active" : ""}`}
               aria-pressed={kind === f.key}
-              onClick={() => setKind(f.key)}
+              onClick={() => {
+                if (kind === f.key) return;
+                setKind(f.key);
+                setExpanded(false);
+              }}
             >
               {f.label}
             </button>
@@ -694,7 +729,7 @@ export function SearchSheet({
           {hits.length === 0 ? (
             <li className="search-empty-hint">没找到，换个关键字试试。</li>
           ) : (
-            hits.map((hit) => {
+            visibleHits.map((hit) => {
               const { title, sub, typeLabel } = summarizeHit(hit);
               return (
                 <li key={`${hit.kind}-${hit.item.id}`}>
@@ -707,6 +742,13 @@ export function SearchSheet({
               );
             })
           )}
+          {remainingHits > 0 ? (
+            <li>
+              <button type="button" className="search-more-btn" onClick={() => setExpanded(true)}>
+                展开更多（还有 {remainingHits} 条）
+              </button>
+            </li>
+          ) : null}
         </ul>
       </div>
     </div>
