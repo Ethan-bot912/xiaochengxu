@@ -85,51 +85,57 @@ fi
 
 printf '\n第 3 步 · 查找已连接的 iPhone 真机。\n'
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/xiaochengxu-build.XXXXXX")"
-if ! xcrun devicectl list devices --timeout 15 -q -j "$BUILD_DIR/devices.json" ||
-   ! xcrun xctrace list devices > "$BUILD_DIR/xctrace.txt" 2>&1; then
+if ! xcrun devicectl list devices --timeout 15 -q -j "$BUILD_DIR/devices.json"; then
   printf 'Xcode 命令行工具查询设备失败。请在 Xcode 里选你的 iPhone 手动安装。\n'
   open_xcode
   exit 1
 fi
 
-# xctrace 区分在线和离线设备。编译用硬件 UDID，安装用 CoreDevice ID。
-if ! device_ids="$(/usr/bin/osascript -l JavaScript -e '
+# devicectl list 会列出历史配对过的有线设备，再逐台用 device info 探测当前是否真的连通。
+if ! candidates="$(/usr/bin/osascript -l JavaScript -e '
   ObjC.import("Foundation");
   function readFile(path) {
     return ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null));
   }
   function run(argv) {
     const devices = JSON.parse(readFile(argv[0])).result.devices;
-    const online = readFile(argv[1]).split("== Devices ==")[1].split(/\n== /)[0];
     const iphones = devices.filter(device => {
       const hardware = device.properties?.hardware ?? device.hardwareProperties;
       const connection = device.properties?.connection ?? device.connectionProperties;
       return hardware?.platform === "iOS" && hardware.deviceType === "iPhone" &&
         hardware.reality === "physical" && connection?.pairingState === "paired" &&
-        connection.transportType === "wired" && hardware.udid && device.identifier &&
-        online.includes("(" + hardware.udid + ")");
+        connection.transportType === "wired" && hardware.udid && device.identifier;
     });
     return iphones.map(device => {
       const hardware = device.properties?.hardware ?? device.hardwareProperties;
       return hardware.udid + " " + device.identifier;
     }).join("\n");
   }
-' "$BUILD_DIR/devices.json" "$BUILD_DIR/xctrace.txt")"; then
+' "$BUILD_DIR/devices.json")"; then
   printf '无法读取 Xcode 的设备列表，请在 Xcode 里手动选设备。\n'
   open_xcode
   exit 1
 fi
 
-if [[ -z "$device_ids" ]]; then
+online_devices=()
+for line in ${(f)candidates}; do
+  IFS=' ' read -r cand_udid cand_id <<< "$line"
+  if [[ -n "$cand_udid" && -n "$cand_id" ]] &&
+     xcrun devicectl device info details --device "$cand_id" --timeout 6 >/dev/null 2>&1; then
+    online_devices+=("$cand_udid $cand_id")
+  fi
+done
+
+if (( ${#online_devices[@]} == 0 )); then
   printf '没找到已连接并信任这台 Mac 的 iPhone。请确认数据线、解锁状态和「信任」提示。\n'
   open_xcode
   exit 1
-elif [[ "$device_ids" == *$'\n'* ]]; then
+elif (( ${#online_devices[@]} > 1 )); then
   printf '发现多台 iPhone，请在 Xcode 里选你要装的那台。\n'
   open_xcode
   exit 1
 fi
-IFS=' ' read -r build_udid install_id <<< "$device_ids"
+IFS=' ' read -r build_udid install_id <<< "${online_devices[1]}"
 
 printf '\n第 4 步 · 用原有签名编译，请等 Xcode 完成。\n'
 if ! xcodebuild -project "$PROJECT" -scheme Xiaochengxu -configuration Debug \

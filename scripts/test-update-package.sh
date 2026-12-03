@@ -44,7 +44,8 @@ printf '%s\n' \
   '  xcrun)' \
   '    case "$1 $2 $3" in' \
   '      "devicectl list devices") cp "$DEVICES_JSON" "${@: -1}" ;;' \
-  '      "xctrace list devices") cat "$XCTRACE_DEVICES" >&2 ;;' \
+  '      "devicectl device info")' \
+  '        [[ "$4 $5" == "details --device" && "$6" == "11111111-1111-1111-1111-111111111111" ]] ;;' \
   '      "devicectl device install")' \
   '        [[ "$4 $5 $6" == "app --device 11111111-1111-1111-1111-111111111111" ]]' \
   '        [[ "$7" == */Debug-iphoneos/Xiaochengxu.app ]]' \
@@ -57,7 +58,7 @@ cp "$TEST_DIR/bin/open" "$TEST_DIR/bin/xcrun"
 chmod +x "$TEST_DIR/bin/"*
 
 export OPEN_LOG="$TEST_DIR/open.log" BUILD_LOG="$TEST_DIR/build.log" INSTALL_LOG="$TEST_DIR/install.log"
-export DEVICES_JSON="$TEST_DIR/devices.json" XCTRACE_DEVICES="$TEST_DIR/xctrace.txt"
+export DEVICES_JSON="$TEST_DIR/devices.json"
 run_updater() {
   local script_path="$1"
   local input="$2"
@@ -103,9 +104,6 @@ printf '%s\n' \
   '{"identifier":"11111111-1111-1111-1111-111111111111","properties":{"hardware":{"platform":"iOS","deviceType":"iPhone","reality":"physical","udid":"00008120-0000000000000001"},"connection":{"pairingState":"paired","transportType":"wired"}}},' \
   '{"identifier":"22222222-2222-2222-2222-222222222222","hardwareProperties":{"platform":"iOS","deviceType":"iPhone","reality":"physical","udid":"00008120-0000000000000002"},"connectionProperties":{"pairingState":"paired","transportType":"wired"}}' \
   ']}}' > "$DEVICES_JSON"
-printf '%s\n' '== Devices ==' '小橙的 iPhone (18.4) (00008120-0000000000000001)' \
-  '== Devices Offline ==' '另一台 iPhone (18.4) (00008120-0000000000000002)' \
-  '== Simulators ==' 'iPhone Simulator (18.4) (22222222-2222-2222-2222-222222222222)' > "$XCTRACE_DEVICES"
 run_updater "$INSTALL/$SCRIPT" '\n\n'
 [[ -s "$BUILD_LOG" && -s "$INSTALL_LOG" ]]
 printf '直接续期检查通过。编译和安装各用了正确的设备 ID。\n'
