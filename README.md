@@ -1,6 +1,10 @@
 # 晓橙序（Xiaochengxu）
 
 [![CI](https://github.com/Ethan-bot912/xiaochengxu/actions/workflows/ci.yml/badge.svg)](https://github.com/Ethan-bot912/xiaochengxu/actions/workflows/ci.yml)
+![iOS 18+](https://img.shields.io/badge/iOS-18%2B-F97316?style=flat&logo=apple&logoColor=white)
+![Swift 6.0](https://img.shields.io/badge/Swift-6.0-F05138?style=flat&logo=swift&logoColor=white)
+![React 19 · TypeScript](https://img.shields.io/badge/React_19-TypeScript-3178C6?style=flat&logo=react&logoColor=61DAFB)
+![Zero 3rd-Party Swift Deps](https://img.shields.io/badge/Swift_Deps-Zero-2EA44F?style=flat)
 
 一款本地优先（Local-First）的 iOS 个人生活手帐应用，聚焦**美食足迹、练舞月历、每日心情卡片与时间线**。采用独立纯 Swift 核心库 `XCXCore` + `WKURLSchemeHandler` 原生宿主桥接 React/TypeScript 前端，零第三方 Swift 依赖与后端服务器，所有记录与照片完全保存在本机，支持 `.zip` 离线全量备份与无付费开发者账号的 Sideloadly 真机分发。
 
