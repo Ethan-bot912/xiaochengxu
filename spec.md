@@ -1,6 +1,6 @@
 # 晓橙序 iOS App Spec（收口版）
 
-2026-11-30 · 收口自 `/Users/ethan/orca/projects/晓橙序/spec.md`、`/Users/ethan/orca/workspaces/晓橙序/ios-architecture/ios-architecture.md` 及本 worktree 旧版 `spec.md`，并合并 Ethan 最新一轮拍板（字体方案、宿主与前后端接口契约、6 个已知问题修复、视觉基准）。本文件与同目录 `architecture.md` 配套：本文档管产品行为和验收标准，`architecture.md` 管技术实现与接口契约，两者不得互相矛盾。
+2026-11-30 · 汇总并统一产品规格文档（字体方案、宿主与前后端接口契约、已知问题修复与视觉基准）。本文件与同目录 `architecture.md` 配套：本文档管产品行为和验收标准，`architecture.md` 管技术实现与接口契约，两者不得互相矛盾。
 
 ---
 
@@ -199,4 +199,4 @@
 
 ---
 
-*本文件取代并合并 `/Users/ethan/orca/projects/晓橙序/spec.md`、本 worktree 旧版 `spec.md` 中的产品规格内容。技术实现与接口契约见同目录 `architecture.md`。*
+*本文件为收口后的产品规格正文；技术实现与接口契约见同目录 `architecture.md`。*

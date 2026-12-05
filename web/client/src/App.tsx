@@ -1298,7 +1298,9 @@ function HomeView({
         <div className="safety-banner" role="status">
           <span className="safety-banner-text">
             {safetyStatus!.signDaysLeft <= 2
-              ? `签名剩 ${Math.max(0, safetyStatus!.signDaysLeft)} 天，请 Xcode 覆盖安装`
+              ? safetyStatus!.signDaysLeft <= 0
+                ? "签名已到期，请用 Sideloadly 覆盖续签"
+                : `签名剩 ${safetyStatus!.signDaysLeft} 天，请用 Sideloadly 覆盖续签`
               : safetyStatus!.backupRemindReason || "建议备份一下啦"}
           </span>
           <button type="button" className="safety-banner-go" onClick={openSafety}>

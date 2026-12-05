@@ -44,4 +44,37 @@ public enum SafetyPolicy {
         }
         return (false, nil)
     }
+
+    /// Parses Apple's `CreationDate` and `ExpirationDate` from the XML plist
+    /// embedded inside a CMS-signed `.mobileprovision` file.
+    public static func provisioningWindow(from mobileprovisionData: Data) -> (signedAtMs: Int64, expiresAtMs: Int64)? {
+        let startMarker = Data("<?xml".utf8)
+        let fallbackStart = Data("<plist".utf8)
+        let endMarker = Data("</plist>".utf8)
+
+        let startRange = mobileprovisionData.range(of: startMarker)
+            ?? mobileprovisionData.range(of: fallbackStart)
+        guard let startRange,
+              let endRange = mobileprovisionData.range(of: endMarker, in: startRange.lowerBound..<mobileprovisionData.endIndex) else {
+            return nil
+        }
+
+        let plistData = mobileprovisionData[startRange.lowerBound..<endRange.upperBound]
+        guard let obj = try? PropertyListSerialization.propertyList(from: Data(plistData), options: [], format: nil),
+              let dict = obj as? [String: Any],
+              let creation = dict["CreationDate"] as? Date,
+              let expiration = dict["ExpirationDate"] as? Date,
+              expiration > creation else {
+            return nil
+        }
+
+        return (
+            Int64((creation.timeIntervalSince1970 * 1000).rounded()),
+            Int64((expiration.timeIntervalSince1970 * 1000).rounded())
+        )
+    }
+
+    public static func daysLeft(until expiresAtMs: Int64, nowMs: Int64) -> Int {
+        Int((Double(expiresAtMs - nowMs) / Double(oneDayMs)).rounded(.up))
+    }
 }

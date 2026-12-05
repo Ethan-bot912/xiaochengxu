@@ -1,6 +1,6 @@
 # 晓橙序 iOS 架构与交付（收口版）
 
-> 收口自 `/Users/ethan/orca/workspaces/晓橙序/ios-architecture/ios-architecture.md`（路线 A/B 对比分析）与本 worktree 旧版 `spec.md` 第 7 节技术边界，并落地 Ethan 本轮拍板的宿主/存储/字体方案。产品行为以同目录 `spec.md` 为准，本文件管技术实现与前后端接口契约，两者口径必须一致。
+> 汇总技术路线选型与本轮拍板的宿主/存储/字体方案。产品行为以同目录 `spec.md` 为准，本文件管技术实现与前后端接口契约，两者口径必须一致。
 
 ---
 
@@ -148,4 +148,4 @@ const result = await window.webkit.messageHandlers.xcx.postMessage({
 
 ---
 
-*本文件取代并合并 `/Users/ethan/orca/workspaces/晓橙序/ios-architecture/ios-architecture.md` 的路线分析结论（已拍板为融合方案，不再是 A/B 二选一）。产品行为以 `spec.md` 为准。*
+*本文件记录最终拍板的融合架构结论（非 A/B 二选一）。产品行为以 `spec.md` 为准。*

@@ -94,10 +94,9 @@ final class XCXSafety: NSObject {
     }
 
     private func buildStatus() async throws -> SafetyStatus {
-        let signedAtMs = Self.executableSignedAtMs()
-        let signExpiresAtMs = signedAtMs + Self.sevenDaysMs
         let nowMs = DateUtil.nowMillis()
-        let signDaysLeft = Int((Double(signExpiresAtMs - nowMs) / Double(Self.oneDayMs)).rounded(.up))
+        let (signedAtMs, signExpiresAtMs) = Self.signingWindowMs(nowMs: nowMs)
+        let signDaysLeft = SafetyPolicy.daysLeft(until: signExpiresAtMs, nowMs: nowMs)
 
         let stats = try store.getBackupMetaStats()
         let reminders = try store.getReminderSettings()
@@ -124,13 +123,27 @@ final class XCXSafety: NSObject {
         )
     }
 
-    private static func executableSignedAtMs() -> Int64 {
-        guard let url = Bundle.main.executableURL,
-              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let mtime = attrs[.modificationDate] as? Date else {
-            return DateUtil.nowMillis()
+    private static func signingWindowMs(nowMs: Int64) -> (signedAtMs: Int64, expiresAtMs: Int64) {
+        let profileURL = Bundle.main.bundleURL.appendingPathComponent("embedded.mobileprovision")
+        if let data = try? Data(contentsOf: profileURL),
+           let window = SafetyPolicy.provisioningWindow(from: data) {
+            return window
         }
-        return DateUtil.nowMillis(mtime)
+
+        // Simulator builds carry no embedded.mobileprovision; fall back to signature
+        // or executable timestamp, and avoid flagging a brand-new local build as stale.
+        let candidateURLs: [URL?] = [
+            Bundle.main.bundleURL.appendingPathComponent("_CodeSignature/CodeResources"),
+            Bundle.main.executableURL,
+        ]
+        for case let url? in candidateURLs {
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+               let mtime = attrs[.modificationDate] as? Date {
+                let signedAtMs = DateUtil.nowMillis(mtime)
+                return (signedAtMs, signedAtMs + Self.sevenDaysMs)
+            }
+        }
+        return (nowMs, nowMs + Self.sevenDaysMs)
     }
 
     // MARK: - Notifications
@@ -227,7 +240,7 @@ final class XCXSafety: NSObject {
     private func scheduleUrgentSignReminder(afterSeconds seconds: Double, center: UNUserNotificationCenter) async {
         let content = UNMutableNotificationContent()
         content.title = "晓橙序签名即将失效！"
-        content.body = "签名很快就要失效啦，请尽快用 Xcode 覆盖安装更新，千万不要卸载 App，否则本地数据会丢失。"
+        content.body = "签名很快就要失效啦，请尽快用电脑上的 Sideloadly 覆盖更新，千万不要卸载 App，否则本地数据会丢失。"
         content.sound = .default
         await schedule(content, afterSeconds: seconds, identifier: Self.signUrgentReminderIdentifier, center: center)
     }

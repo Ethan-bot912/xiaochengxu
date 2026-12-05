@@ -26,7 +26,7 @@ function formatBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
-const renewalHint = "双击桌面「晓橙序安装」里的「晓程序更新.command」或用 Xcode 覆盖安装";
+const renewalHint = "用电脑上的 Sideloadly（或同 Wi-Fi 自动续签）覆盖安装";
 
 function SignCountdown({ status }: { status: SafetyStatus }) {
   const expired = status.signDaysLeft <= 0;
@@ -50,52 +50,6 @@ function SignCountdown({ status }: { status: SafetyStatus }) {
         <p className="safety-hint-dim">{renewalHint}，记得保留旧 App。</p>
       ) : null}
     </section>
-  );
-}
-
-function XcodeFallbackFold({ showRestoreStep }: { showRestoreStep?: boolean }) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div className="safety-subfold">
-      <button
-        type="button"
-        className="safety-guide-toggle safety-subfold-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span>首次在自己电脑设签名，或脚本打开了 Xcode 时再看</span>
-        <span aria-hidden="true" className={`safety-guide-chevron ${open ? "open" : ""}`}>
-          ⌄
-        </span>
-      </button>
-      {open ? (
-        <ol className="safety-guide-steps safety-subfold-steps" role="list">
-          <li>
-            <strong>第 1 步（仅第一次用自己电脑签名时）</strong> 在 Xcode 左侧点蓝色{" "}
-            <strong>Xiaochengxu</strong> → TARGETS → Xiaochengxu → <strong>Signing &amp; Capabilities</strong>。勾选{" "}
-            <strong>Automatically manage signing</strong>，在 <strong>Team</strong> 选自己的 Apple ID，再把{" "}
-            <strong>Bundle Identifier</strong> 改成唯一英文包名（例如 com.你的拼音.xiaochengxu），记好以后别改。
-          </li>
-          <li>
-            <strong>第 2 步</strong> 点开 Xcode 顶部中间的设备栏，选中连着线的 <strong>iPhone 真机</strong>
-            （别选带 Simulator 的名字）。
-          </li>
-          <li>
-            <strong>第 3 步</strong> 点左上角 <strong>▶</strong> 或按 <kbd>⌘+R</kbd>{" "}
-            开始安装；等进度走完，直接回手机点原来的图标。
-            {showRestoreStep ? (
-              <>
-                若是第一次从 Ethan 帮你装的版本换成自己的签名，装好后打开安全中心点
-                <strong>「从备份还原」</strong>，选刚导出的 .zip。
-              </>
-            ) : (
-              <>若这是你第一次换成自己签名装的，记得在下面点「从备份还原」导回之前的 .zip。</>
-            )}
-          </li>
-        </ol>
-      ) : null}
-    </div>
   );
 }
 
@@ -130,28 +84,34 @@ function SignGuide({
           <div className="safety-guide-item">
             <h4>① 为什么要续期</h4>
             <p>
-              个人免费 Apple ID 签名有效期是 7 天，到期后 App 可能打不开。果小橙的数据都存在手机本地，覆盖安装只给打开
-              App 的那把「钥匙」续期，记录和照片都还在。
+              个人免费 Apple ID 签名有效期是 7 天，到期后 App 可能打不开。果小橙的数据都存在手机本地，用 Sideloadly
+              重新签一下只是给打开 App 的「钥匙」续期，记录和照片都还在。
             </p>
           </div>
           <div className="safety-guide-item">
-            <h4>② 日常续期（连电脑 + 双击脚本这 3 步就够了）</h4>
+            <h4>② 怎么用 Sideloadly 续期</h4>
             <ol className="safety-guide-steps" role="list">
-              <li><strong>第 1 步</strong> 用数据线把 iPhone 连到你的 Mac，解锁手机，点「信任这台电脑」。</li>
               <li>
-                <strong>第 2 步</strong> 打开「桌面 / 晓橙序安装」，双击{" "}
-                <strong>晓程序更新.command</strong>（首次被 macOS 拦截时，右键点「打开」）。
+                <strong>自动续签（最省事）</strong> 曾在 Mac「访达」连线勾选过「Wi-Fi 时显示此 iPhone」，并点亮 Sideloadly 左下角
+                <strong>Start 旁的循环图标（↻）</strong> 时，手机和 Mac 在同一 Wi-Fi 下会由 Sideloadly Daemon 自动刷新。
               </li>
               <li>
-                <strong>第 3 步</strong> 按终端提示回车确认，看到「装好了」就结束了，直接回手机点原来的图标。
+                <strong>第 1 步（手动插线）</strong> 用数据线把 iPhone 连到 Mac，解锁手机，点「信任这台电脑」。
+              </li>
+              <li>
+                <strong>第 2 步</strong> 打开 Mac 上的 <strong>Sideloadly</strong>，确认 <strong>iDevice</strong>{" "}
+                选到你的手机、<strong>Apple ID</strong> 填原来的账号，把手头最新的 <strong>.ipa</strong> 拖进去。
+              </li>
+              <li>
+                <strong>第 3 步</strong> 点开 <strong>Advanced Options</strong> 确认 <strong>Use automatic bundle ID</strong>{" "}
+                保持勾着，点 <strong>Start</strong>；显示 <strong>Done</strong> 就续好了，直接回手机点原来的图标。
               </li>
             </ol>
-            <XcodeFallbackFold />
           </div>
           <div className="safety-guide-item safety-guide-danger">
             <h4>③ 千万不能做的事</h4>
             <p>❌ 续期时千万别卸载旧 App，卸载会清空手机上的记录和照片。</p>
-            <p>❌ 平时继续用同一个 Apple ID 和包名，换了就读不到旧数据。</p>
+            <p>❌ 千万别换另一个 Apple ID 或取消勾选 Use automatic bundle ID，换了就覆盖不到原数据。</p>
           </div>
         </div>
       ) : null}
@@ -170,7 +130,7 @@ function UpdateGuide() {
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
       >
-        <h3 className="hand">收到新更新包怎么升级</h3>
+        <h3 className="hand">收到新安装包（.ipa）怎么升级</h3>
         <span aria-hidden="true" className={`safety-guide-chevron ${expanded ? "open" : ""}`}>
           ⌄
         </span>
@@ -182,21 +142,24 @@ function UpdateGuide() {
             <p>点本页下面的<strong>「导出备份包(.zip)」</strong>，存到微信或网盘，多一道保险。</p>
           </div>
           <div className="safety-guide-item">
-            <h4>② 收到新更新包（日常升级这 3 步就搞定）</h4>
+            <h4>② 收到新的 .ipa 文件后（千万别卸载旧 App）</h4>
             <ol className="safety-guide-steps" role="list">
               <li>
-                <strong>第 1 步 · 千万别卸载旧 App。</strong>
-                手机上第一次是 Ethan 帮你装的；只有后来第一次从他的签名换成你自己的 Apple ID 时，才先导出并确认备份包已保存，再卸载旧版。以后用同一个 Apple ID 永远直接覆盖安装。
+                <strong>第 1 步</strong> 用数据线把 iPhone 连到 Mac，解锁后点「信任这台电脑」（保持手机里原来的果小橙不动）。
               </li>
               <li>
-                <strong>第 2 步</strong> 解压微信收到的新版压缩包，在解压出来的文件夹里双击{" "}
-                <strong>晓程序更新.command</strong>（首次被 macOS 拦截时，右键点「打开」；仍打不开就到「系统设置 → 隐私与安全性」点「仍要打开」）。
+                <strong>第 2 步</strong> 打开 Mac 上的 <strong>Sideloadly</strong>，确认 <strong>iDevice</strong>{" "}
+                选到你的 iPhone，在 <strong>Apple ID</strong> 填入和上次一模一样的账号。
               </li>
               <li>
-                <strong>第 3 步</strong> 用数据线把 iPhone 连到 Mac，解锁并点「信任」，按终端提示回车。脚本会自动更新「桌面 / 晓橙序安装」、保留原来的签名并直接装进手机，看到「装好了」就完成了。
+                <strong>第 3 步</strong> 把收到的新 <strong>.ipa</strong> 拖进 Sideloadly 主框，确认{" "}
+                <strong>Use automatic bundle ID</strong> 保持勾着，点 <strong>Start</strong>；如提示输入密码或双重认证验证码就按提示填写。
+              </li>
+              <li>
+                <strong>第 4 步</strong> 等进度走到 <strong>Done</strong> 即覆盖成功。如果是第一次用 Sideloadly 新装后提示未受信任，去
+                iPhone「设置 → 通用 → VPN与设备管理」信任你的 Apple ID，并在「隐私与安全性」打开「开发者模式」。
               </li>
             </ol>
-            <XcodeFallbackFold showRestoreStep />
           </div>
         </div>
       ) : null}
@@ -204,7 +167,7 @@ function UpdateGuide() {
   );
 }
 
-const codexHelpPrompt = "帮我检查桌面上的「晓橙序安装」，配合「晓程序更新.command」或 Xcode 把果小橙更新/重签到我插着数据线的 iPhone 上（千万别卸载手机里原来的 App），遇到签名或信任弹窗也一步步告诉我怎么点。";
+const codexHelpPrompt = "我在用 Mac 上的 Sideloadly 往插着数据线的 iPhone 安装或续签果小橙的 .ipa 安装包（千万别让我卸载手机里原来的 App），请结合 Sideloadly 和 iPhone 的信任或开发者模式设置，一步步帮我排查卡住的地方。";
 
 function CodexHelp({ showToast }: { showToast: (m: string) => void }) {
   const [manualCopy, setManualCopy] = useState(false);
@@ -226,7 +189,7 @@ function CodexHelp({ showToast }: { showToast: (m: string) => void }) {
   return (
     <section className="safety-block safety-guide-item" aria-label="操作遇到问题">
       <h3 className="hand">卡住了可以找 Codex</h3>
-      <p>遇到 Xcode 报错、找不到真机，或不知道脚本怎么点，打开 Mac 上的 Codex，把下面这段话发给它帮你看看。</p>
+      <p>遇到 Sideloadly 报错、找不到真机，或卡在信任/验证弹窗，打开 Mac 上的 Codex，把下面这段话发给它帮你看看。</p>
       <p className="safety-codex-prompt">{codexHelpPrompt}</p>
       <button type="button" className="safety-action-btn safety-codex-copy" onClick={copyPrompt}>
         复制给 Codex 帮忙
