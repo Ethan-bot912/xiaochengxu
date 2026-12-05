@@ -120,8 +120,8 @@
 
 **✅ 已定**
 
-- Ethan 手动发 iPhone `.ipa`。果小橙在 iPhone 上用 SideStore 安装、覆盖更新和续签。
-- 安装和续签由 SideStore 处理。晓橙序打开后可完整离线使用。
+- Ethan 手动发 iPhone `.ipa`，在旧款 macOS 上通过 Sideloadly 安装、覆盖更新和续签。
+- 安装和续签由 Sideloadly 处理。晓橙序打开后可完整离线使用。
 
 ---
 
@@ -172,7 +172,7 @@
 
 ### 真机验证（iPhone 17 Pro）
 
-- [ ] 通过 SideStore 安装 IPA。
+- [ ] 通过 Sideloadly 安装 IPA。
 - [ ] 用第二版 IPA 覆盖安装，确认旧记录和照片还在。
 - [ ] 续签后，App 可以打开并读取原来的记录。
 - [ ] 飞行模式下冷启动，记录、回看、编辑、地图、导览及卡片资源可用。

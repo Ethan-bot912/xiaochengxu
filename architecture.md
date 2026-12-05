@@ -135,7 +135,7 @@ const result = await window.webkit.messageHandlers.xcx.postMessage({
 
 ## 7. 分发约束
 
-- Ethan 手动发 IPA，SideStore 个人证书签名，每 7 天续签。
+- Ethan 手动发 IPA，Sideloadly 个人证书签名，每 7 天续签。
 - 本方案（WKURLSchemeHandler + WKScriptMessageHandlerWithReply + 原生 SQLite3）不引入 Vapor/GRDB 等三方依赖，IPA 体积增量主要来自字体（马善政毛笔楷书 + Noto Sans SC，具体体积待实际打包后统计）与图片资源，无额外网络栈依赖导致的体积或签名风险。
 
 ---
