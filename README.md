@@ -63,7 +63,7 @@ scripts/
 ├── test-ipa.sh               # 校验 IPA 目录结构、无签名状态与零数据残留
 └── 打包IPA.command            # macOS 访达双击打包入口
 
-.github/workflows/ci.yml      # GitHub Actions macOS-15 CI（typecheck / bun test / build sync / swift test / xcodebuild）
+.github/workflows/ci.yml      # GitHub Actions macOS-26 CI（typecheck / bun test / build sync / swift test / xcodebuild）
 ```
 
 ### 工程关键设计
